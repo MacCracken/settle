@@ -1,0 +1,176 @@
+# pictures.cyr — the folder that is looked through for a wallpaper: the folders and the pictures in it, in the order
+# of their names.
+#
+# ⛔ NOTHING HERE TAKES HEAP FOR A FOLDER. The buffers are made once, and the next folder is read into them.
+
+enum SpK {
+    SP_MOST  = 8192;         # what may be in a folder; with more it is not shown, and says so
+    SP_NAMES = 524288;       # bytes of names
+    SP_PATH  = 2048;
+    SP_LARGE = 16777216;     # the desktop takes no larger file
+}
+
+enum SpWhat { SP_IS_FOLDER = 0; SP_IS_PICTURE = 1; }
+enum SpRead { SP_CANNOT = -1; SP_FULL = -4; }
+enum SpCheck { SP_GOOD = 0; SP_UNREAD = 1; SP_TOO_LARGE = 2; SP_NO_PICTURE = 3; }
+
+var sp_dir[256];             # ⚠ module scope: SP_PATH bytes. The folder, "/" or without a '/' at its end
+var sp_other[256];           # one that is tried
+var sp_room = 0;             # the buffers, made with the first folder
+var sp_n = 0;
+var sp_folders = 0;          # how many of them are folders: those stand first
+
+enum SpRoom {
+    SR_SCRATCH = 0;          # 4096 bytes for the directory calls
+    SR_NAMES   = 4096;
+    SR_OFFS    = 528384;     # 8 bytes for each name
+    SR_AT      = 593920;     # what is shown, in its order: the name's address
+    SR_WHAT    = 659456;
+    SR_SIZE    = 724992;
+}
+
+fn sp_count(): i64 { return sp_n; }
+fn sp_name(i): i64 { return load64(sp_room + SR_AT + i * 8); }
+fn sp_what(i): i64 { return load64(sp_room + SR_WHAT + i * 8); }
+
+fn sp__low(c): i64 { if ((c >= 65) && (c <= 90)) { return c + 32; } return c; }
+
+# Does `s` end with `end`, capitals or not?
+fn sp__ends(s, end): i64 {
+    var n = strlen(s);
+    var k = strlen(end);
+    if (n <= k) { return 0; }
+    var i = 0;
+    while (i < k) { if (sp__low(load8(s + n - k + i)) != load8(end + i)) { return 0; } i = i + 1; }
+    return 1;
+}
+fn sp_is_picture(name): i64 { return sp__ends(name, ".png") | sp__ends(name, ".jpg") | sp__ends(name, ".jpeg"); }
+
+# Does the entry with this kind and name stand behind the other one?
+fn sp__behind(what, name, what2, name2): i64 {
+    if (what != what2) { return what > what2; }
+    var i = 0;
+    while ((load8(name + i) != 0) && (sp__low(load8(name + i)) == sp__low(load8(name2 + i)))) { i = i + 1; }
+    var a = sp__low(load8(name + i));
+    var b = sp__low(load8(name2 + i));
+    if (a != b) { return a > b; }
+    # Names that differ in their capitals only
+    i = 0;
+    while ((load8(name + i) != 0) && (load8(name + i) == load8(name2 + i))) { i = i + 1; }
+    return load8(name + i) > load8(name2 + i);
+}
+
+# `dir`/`name` into `dst` (SP_PATH bytes). -> 1, or 0 when it is longer than that.
+fn sp_join(dst, dir, name): i64 {
+    var n = strlen(dir);
+    var k = strlen(name);
+    store8(dst, 0);
+    if (n + k + 2 > SP_PATH) { return 0; }
+    memcpy(dst, dir, n);
+    if ((n == 0) || (load8(dir + n - 1) != 47)) { store8(dst + n, 47); n = n + 1; }
+    memcpy(dst + n, name, k + 1);
+    return 1;
+}
+
+# The folder that `path` is in, into `dst`: "/" for one at the top. -> where its last part begins.
+fn sp_parent(dst, path): i64 {
+    var n = strlen(path);
+    var at = n;
+    while ((at > 0) && (load8(path + at - 1) != 47)) { at = at - 1; }
+    var k = at - 1;
+    if (k < 1) { k = 1; }
+    memcpy(dst, path, k);
+    store8(dst + k, 0);
+    return at;
+}
+
+# Read the folder `path`. -> how many folders and pictures are in it, or a SpRead: then the one that was read before
+# is there still. ⚠ Names that begin with a '.' are left out.
+fn sp_open(path): i64 {
+    if (sp_room == 0) { sp_room = alloc(SR_SIZE); }
+    if ((sp_room == 0) || (strlen(path) >= SP_PATH)) { return SpRead.SP_CANNOT; }
+    memcpy(&sp_other, path, strlen(path) + 1);
+    var r = sp__read(&sp_other);
+    if (r >= 0) { memcpy(&sp_dir, &sp_other, strlen(&sp_other) + 1); return r; }
+    # What is shown is read again, for its names were in the same place.
+    if (load8(&sp_dir) != 0) { if (sp__read(&sp_dir) < 0) { sp_n = 0; sp_folders = 0; } }
+    return r;
+}
+
+fn sp__read(path): i64 {
+    var names = sp_room + SR_NAMES;
+    var offs = sp_room + SR_OFFS;
+    if (vin_borrow() == 0) { return SpRead.SP_CANNOT; }
+    var n = dir_list_into(str_from(path), sp_room + SR_SCRATCH, 4096, names, SP_NAMES, offs, SP_MOST);
+    vin_give_back();
+    if (n < 0 - 1) { return SpRead.SP_FULL; }
+    if (n < 0) { return SpRead.SP_CANNOT; }
+    var full[SP_PATH];
+    var st[STAT_BUFSZ];
+    var got = 0;
+    sp_folders = 0;
+    var i = 0;
+    while (i < n) {
+        var name = names + load64(offs + i * 8);
+        i = i + 1;
+        if (load8(name) == 46) { continue; }
+        if (sp_join(&full, path, name) == 0) { continue; }
+        if (xstat(&full, &st) != 0) { continue; }
+        var kind = load32(&st + STAT_MODE) & 0xF000;
+        var what = SpWhat.SP_IS_PICTURE;
+        if (kind == 0x4000) { what = SpWhat.SP_IS_FOLDER; sp_folders = sp_folders + 1; }
+        elif ((kind != 0x8000) || (sp_is_picture(name) == 0)) { continue; }
+        store64(sp_room + SR_AT + got * 8, name);
+        store64(sp_room + SR_WHAT + got * 8, what);
+        got = got + 1;
+    }
+    sp_n = got;
+    sp__sort();
+    return got;
+}
+
+# ⚠ By steps, and not one by one: a camera's folder has thousands.
+fn sp__sort(): i64 {
+    var at = sp_room + SR_AT;
+    var wh = sp_room + SR_WHAT;
+    var gap = 1;
+    while (gap < sp_n / 3) { gap = gap * 3 + 1; }
+    while (gap > 0) {
+        var i = gap;
+        while (i < sp_n) {
+            var name = load64(at + i * 8);
+            var what = load64(wh + i * 8);
+            var j = i;
+            while (j >= gap) {
+                if (sp__behind(load64(wh + (j - gap) * 8), load64(at + (j - gap) * 8), what, name) == 0) { break; }
+                store64(at + j * 8, load64(at + (j - gap) * 8));
+                store64(wh + j * 8, load64(wh + (j - gap) * 8));
+                j = j - gap;
+            }
+            store64(at + j * 8, name);
+            store64(wh + j * 8, what);
+            i = i + 1;
+        }
+        gap = gap / 3;
+    }
+    return 0;
+}
+
+# Will the desktop take the file at `path`? By its first bytes and its size: whether all of it is in order the
+# desktop finds out, and says it in the settings. -> a SpCheck.
+fn sp_check(path): i64 {
+    var st[STAT_BUFSZ];
+    if (xstat(path, &st) != 0) { return SpCheck.SP_UNREAD; }
+    if ((load32(&st + STAT_MODE) & 0xF000) != 0x8000) { return SpCheck.SP_NO_PICTURE; }
+    if (load64(&st + STAT_SIZE) > SP_LARGE) { return SpCheck.SP_TOO_LARGE; }
+    var fd = file_open(path, O_RDONLY, 0);
+    if (fd < 0) { return SpCheck.SP_UNREAD; }
+    var b[8];
+    store64(&b, 0);
+    var got = file_read(fd, &b, 8);
+    file_close(fd);
+    if (got < 0) { return SpCheck.SP_UNREAD; }
+    if (load64(&b) == 0x0A1A0A0D474E5089) { return SpCheck.SP_GOOD; }           # PNG
+    if ((load64(&b) & 0xFFFFFF) == 0xFFD8FF) { return SpCheck.SP_GOOD; }        # JPEG
+    return SpCheck.SP_NO_PICTURE;
+}

@@ -1,0 +1,173 @@
+# shell.cyr — the window on a desktop: cylander's events as dhancha takes them, the frames, the look at the file once
+# a second, and the font.
+
+var sl_font = 0;             # 0 is kashi's bitmap font
+var ss_wheel = 0;            # what of a detent has come so far, in 120ths
+var ss_arena = 0;            # memory for one frame: outlines, coverage
+var ss_surface[4];           # the frame of cylander's that is drawn into, as sadish knows it
+var ss_look_at = 0;          # when the file is looked at next, in ms
+
+# The first of these paths, parted by "|", that has a font which can be used, or 0.
+fn sl_font_of(paths): i64 {
+    var path[256];
+    var at = 0;
+    while (load8(paths + at) != 0) {
+        var n = 0;
+        while ((load8(paths + at) != 0) && (load8(paths + at) != 124)) {
+            if (n < 255) { store8(&path + n, load8(paths + at)); n = n + 1; }
+            at = at + 1;
+        }
+        store8(&path + n, 0);
+        if (load8(paths + at) == 124) { at = at + 1; }
+        var len = 0;
+        if (file_exists(&path) == 0) { continue; }
+        var bytes = file_read_whole(&path, &len);
+        if (bytes != 0) {
+            var font = rekha_font_open(bytes, len);
+            if (font != 0) { return font; }
+        }
+    }
+    return 0;
+}
+
+# AGNOS has one face. On Linux the same one is looked for first, where the distributions have it.
+fn sl_fonts(): i64 {
+    #ifdef CYRIUS_TARGET_AGNOS
+    sl_font = sl_font_of("/fonts/default.ttf");
+    #endif
+    #ifdef CYRIUS_TARGET_LINUX
+    sl_font = sl_font_of("/usr/share/fonts/liberation/LiberationSans-Regular.ttf"
+      + "|/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"
+      + "|/usr/share/fonts/liberation-sans/LiberationSans-Regular.ttf"
+      + "|/usr/share/fonts/liberation-sans-fonts/LiberationSans-Regular.ttf"
+      + "|/usr/share/fonts/liberation-fonts/LiberationSans-Regular.ttf"
+      + "|/usr/share/fonts/TTF/DejaVuSans.ttf|/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+      + "|/usr/share/fonts/dejavu/DejaVuSans.ttf|/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf");
+    #endif
+    return sl_font != 0;
+}
+
+# The desktop shows the theme of that name. One that a later desktop has and this program does not know changes
+# nothing.
+fn ss_theme(name): i64 {
+    var i = vin_theme_named(name);
+    if (i < 0) { return 0; }
+    rupa_theme_set_active(vin_theme_at(i));
+    return 1;
+}
+
+fn ss__event(kind, a, b): i64 {
+    var ev = dh_event_scratch(kind);
+    dh_event_set_payload(ev, a, b);
+    return ev;
+}
+# In the size it has: everything is drawn again.
+fn ss__again(win): i64 { return ss__event(WINDOW_CONFIGURE, cyl_width(win), cyl_height(win)); }
+
+# The next event as dhancha has it, 0 for none, or below 0 once the desktop is gone.
+fn ss_poll(win): i64 {
+    var ev[72];
+    loop {
+        var r = cyl_next(win, &ev);
+        if (r < 0) { return r; }
+        if (r == 0) { break; }
+        dh_mods_set(cyl_event_mods(&ev));
+        var kind = cyl_event_kind(&ev);
+        var v = cyl_event_value(&ev);
+        if ((kind == CYL_EV_KEY) && (cyl_event_usage(&ev) != 0)) { return ss__event(KEY, cyl_event_usage(&ev), v); }
+        if (kind == CYL_EV_MOTION) { return ss__event(POINTER_MOVE, cyl_event_x(&ev), cyl_event_y(&ev)); }
+        if (kind == CYL_EV_BUTTON) { return ss__event(POINTER_BTN, cyl_event_code(&ev), v); }
+        if (kind == CYL_EV_POINTER) {
+            # Outside it is over nothing.
+            if (v == 0) { return ss__event(POINTER_MOVE, 0 - 1, 0 - 1); }
+            return ss__event(POINTER_MOVE, cyl_event_x(&ev), cyl_event_y(&ev));
+        }
+        if (kind == CYL_EV_WHEEL) {
+            ss_wheel = ss_wheel + v;
+            var n = ss_wheel / 120;
+            ss_wheel = ss_wheel - 120 * n;
+            if (n != 0) { return ss__event(POINTER_SCROLL, n, 0); }
+        }
+        if (kind == CYL_EV_FOCUS) { return ss__event(FOCUS, v, 0); }
+        if (kind == CYL_EV_THEME) { ss_theme(cyl_theme(win)); return ss__again(win); }
+        if (kind == CYL_EV_CLOSE) { return ss__event(WINDOW_CLOSE, 0, 0); }
+        if (kind == CYL_EV_RESIZE) { if (cyl_resize(win) == 0) { return ss__again(win); } }
+    }
+    var now = clock_now_ms();
+    if (now < ss_look_at) { return 0; }
+    ss_look_at = now + 1000;
+    if (sw_look() == 1) { return ss__again(win); }
+    return 0;
+}
+
+# In how many ms something is to be done though nothing comes: the file, or a frame that could not be sent yet.
+fn ss_due(win): i64 {
+    var ms = ss_look_at - clock_now_ms();
+    if (ms < 0) { ms = 0; }
+    var c = cyl_due(win);
+    if ((c >= 0) && (c < ms)) { ms = c; }
+    return ms;
+}
+
+# -45 is dhancha's "not now, ask again".
+fn ss_present(win, surf, font): i64 {
+    var px = cyl_pixels(win);
+    if (px == 0) { return 0 - 45; }
+    var sds = &ss_surface;
+    store64(sds + SD_SURFACE_WIDTH_OFFSET, cyl_width(win));
+    store64(sds + SD_SURFACE_HEIGHT_OFFSET, cyl_height(win));
+    store64(sds + SD_SURFACE_PIXELS_OFFSET, px);
+    store64(sds + SD_SURFACE_STRIDE_OFFSET, 4 * cyl_width(win));
+    if (ss_arena == 0) { ss_arena = arena_new_growable(1 << 20); }
+    if (ss_arena != 0) { arena_reset(ss_arena); }
+    dh_frame_arena_set(ss_arena);
+    sw_frame(sds);
+    # What is made between frames has to stay.
+    dh_frame_arena_set(0);
+    if (cyl_present(win) < 0) { return 0 - 6; }
+    return 0;
+}
+
+fn ss__no_copy(ctx, text, n): i64 { return 0; }
+fn ss__no_paste(ctx): i64 { return 0; }
+
+# The settings under `home` in the window `win`, until that is closed: 0, or 1 when the desktop is gone. The window is
+# closed then.
+fn ss_run_in(win, home): i64 {
+    var follows = cyl_on(win) == CYL_SETU;
+    var root = sw_open(home, follows);
+    if ((follows == 0) || (ss_theme(cyl_theme(win)) == 0)) {
+        rupa_theme_set_active(vin_theme_at(vin_desk_theme(&sw_desk)));
+    }
+    var surf = dh_surface_new(cyl_width(win), cyl_height(win));
+    var r = 0 - 1;
+    if ((surf != 0) && (root != 0)) {
+        dh_surface_set_root(surf, root);
+        ss_look_at = clock_now_ms() + 1000;
+        var src: i64[4];
+        store64(&src + DH_SOURCE_CTX, win);
+        store64(&src + DH_SOURCE_FD, cyl_fd(win));
+        store64(&src + DH_SOURCE_POLL, &ss_poll);
+        store64(&src + DH_SOURCE_PRESENT, &ss_present);
+        # There is no text here to copy. What this is for is the last one: when to look again though nothing comes.
+        dh_clipboard_set(win, &ss__no_copy, &ss__no_paste, &ss_due);
+        r = dh_loop_run(surf, sl_font, &src);
+        dh_clipboard_set(0, 0, 0, 0);
+    }
+    cyl_close(win);
+    if (r < 0) { eprintln_cstr("settle: the desktop has ended the window"); return 1; }
+    return 0;
+}
+
+fn eprintln_cstr(s): i64 { file_write(2, s, strlen(s)); return file_write(2, "\n", 1); }
+
+fn ss_run(): i64 {
+    sl_fonts();
+    var win = cyl_open(CYL_ANY, "Settings", "settle", SW_W, SW_H, SW_MIN_W, SW_MIN_H, CYL_NO_REPEAT | CYL_THEME);
+    if (win == 0) {
+        file_write(2, "settle: no window: ", 19);
+        eprintln_cstr(cyl_error_text());
+        return 1;
+    }
+    return ss_run_in(win, getenv("HOME"));
+}

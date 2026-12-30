@@ -1,0 +1,5 @@
+# lib.cyr — all of settle but its entry point.
+include "src/clock.cyr"
+include "src/pictures.cyr"
+include "src/shell.cyr"
+include "src/window.cyr"

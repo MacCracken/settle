@@ -1,0 +1,50 @@
+# clock.cyr — what time it is, by an offset from UTC, for a person to compare with the clock on the wall.
+
+var sc_epoch = 0;            # the last time that was read, in seconds since 1970; 0 = none yet
+var sc_date[4];              # ⚠ module scope: 32 bytes
+
+# ⚠ AGNOS answers 0 while its clock is between two seconds. That is no time, and the one before it goes on.
+fn sc_look(): i64 {
+    var now = clock_epoch_secs();
+    if (now > 0) { sc_epoch = now; }
+    return sc_epoch;
+}
+
+# "14:32" into `dst` (8 bytes), at `off` seconds east of UTC; "--:--" when there is no time.
+fn sc_time_into(dst, off): i64 {
+    memcpy(dst, "--:--", 6);
+    if (sc_epoch == 0) { return dst; }
+    var m = ((sc_epoch + off) / 60) % 1440;
+    store8(dst, 48 + m / 600);
+    store8(dst + 1, 48 + (m / 60) % 10);
+    store8(dst + 3, 48 + (m % 60) / 10);
+    store8(dst + 4, 48 + m % 10);
+    return dst;
+}
+
+# "Sat 26 Dec", as the desktop's panel has it. "" when there is no time.
+fn sc_date_of(off): i64 {
+    store8(&sc_date, 0);
+    if (sc_epoch == 0) { return &sc_date; }
+    var day = (sc_epoch + off) / 86400;
+    # The year, the month and the day of it, counted from a first of March (Howard Hinnant, "chrono-compatible
+    # low-level date algorithms").
+    var z = day + 719468;
+    var era = z / 146097;
+    var doe = z - era * 146097;
+    var yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    var doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    var mp = (5 * doy + 2) / 153;
+    var dom = doy - (153 * mp + 2) / 5 + 1;
+    var mon = (mp + 2) % 12;                                 # 0 = January
+    # 1970 began on a Thursday.
+    memcpy(&sc_date, "SunMonTueWedThuFriSat" + ((day + 4) % 7) * 3, 3);
+    store8(&sc_date + 3, 32);
+    var at = 4;
+    if (dom >= 10) { store8(&sc_date + at, 48 + dom / 10); at = at + 1; }
+    store8(&sc_date + at, 48 + dom % 10);
+    store8(&sc_date + at + 1, 32);
+    memcpy(&sc_date + at + 2, "JanFebMarAprMayJunJulAugSepOctNovDec" + mon * 3, 3);
+    store8(&sc_date + at + 5, 0);
+    return &sc_date;
+}

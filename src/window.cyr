@@ -1,0 +1,582 @@
+# window.cyr — the window: its widgets, what they do, and what it says.
+#
+# ⭐ THERE IS NO "APPLY". What is chosen is written at once, one value of the file (vinyasa), and the desktop follows
+# the file within a second: the desktop itself is the preview. What was there before is one click away.
+#
+# ⭐ AND THE OTHER WAY ROUND: the file is looked at once a second, so a change by Ctrl+F3 or an editor shows here.
+#
+# The accent is where the keys go and nowhere else: the lists of dhancha see to that by themselves, a button has it
+# as its border.
+
+enum SwRole {
+    SW_IS_THEMES   = 1;
+    SW_IS_PICTURES = 2;
+    SW_IS_EARLIER  = 3;      # an hour back
+    SW_IS_LATER    = 4;
+    SW_IS_LESS     = 5;      # a quarter of an hour
+    SW_IS_MORE     = 6;
+    SW_IS_UTC      = 7;
+}
+
+enum SwSize {
+    SW_W     = 620;          # of a new window, and the least one
+    SW_H     = 600;
+    SW_MIN_W = 480;
+    SW_MIN_H = 440;
+    SW_PAD   = 20;
+    SW_TITLE = 16;           # the size of text: the name of a part, what is read, what is said beside it
+    SW_BODY  = 14;
+    SW_SMALL = 12;
+    SW_TIME  = 28;
+    SW_ROW   = 24;
+    SW_CARDS = 112;
+}
+
+var sw_desk[4916];           # ⚠ module scope: VIN_DESK_SIZE bytes. The settings as they were read last
+var sw_follows = 1;          # 1 = this desktop is the one that has them
+var sw_root = 0;
+var sw_themes = 0;
+var sw_pictures = 0;
+var sw_using = 0;            # labels: the picture in use, the folder, the offset, the time, the date, what is said
+var sw_folder = 0;
+var sw_offset = 0;
+var sw_time = 0;
+var sw_date = 0;
+var sw_foot = 0;
+var sw_buttons[5];
+var sw_mute[5];              # the labels that stand back
+var sw_mute_n = 0;
+
+# The rows of the list of pictures: made as they are needed, and used again for the next folder.
+var sw_rows = 0;             # their addresses, SP_MOST + 2 of them
+var sw_rows_made = 0;
+var sw_rows_n = 0;           # in the list now
+var sw_first = 0;            # the row of the first entry of the folder: 2, or 1 in "/", which has none above it
+
+var sw_failed[320];          # 2560 bytes: what went wrong with the last choice, "" = nothing did
+var sw_txt_using[384];       # the texts of the labels
+var sw_txt_folder[384];
+var sw_txt_offset[8];
+var sw_txt_time[2];
+var sw_txt_up[384];
+var sw_txt_foot[384];
+var sw_minute = 0 - 1;       # the one that is shown
+
+fn sw__label(em): i64 {
+    var w = dh_widget_new(DhWidgetKind.LABEL);
+    dh_widget_set_text_em(w, em);
+    dh_widget_set_pref(w, 0, em + 6);
+    dh_widget_set_elide(w, 1);
+    return w;
+}
+
+# A label that says something beside another one: it stands back.
+fn sw__aside(em): i64 {
+    var w = sw__label(em);
+    store64(&sw_mute + sw_mute_n * 8, w);
+    sw_mute_n = sw_mute_n + 1;
+    return w;
+}
+
+fn sw__line(h): i64 {
+    var b = dh_widget_new(DhWidgetKind.BOX);
+    dh_widget_set_layout(b, DhLayout.BOX_H);
+    dh_widget_set_gap(b, 8);
+    dh_widget_set_pref(b, 0, h);
+    return b;
+}
+
+fn sw__on_in(w, role): i64 {
+    dh_widget_set_userdata(w, role);
+    return dh_widget_set_handler(w, &sw_event);
+}
+
+# The name of a part, and what is so now at the right of it.
+fn sw__part(name, now): i64 {
+    var b = sw__line(SW_TITLE + 6);
+    var t = sw__label(SW_TITLE);
+    dh_widget_set_text(t, name);
+    dh_widget_set_pref(t, 110, SW_TITLE + 6);
+    dh_widget_add_child(b, t);
+    dh_widget_set_flex(now, 1);
+    dh_widget_set_text_align(now, DhAlign.ALIGN_END);
+    dh_widget_add_child(b, now);
+    dh_widget_add_child(sw_root, b);
+    return b;
+}
+
+fn sw__gap(h): i64 {
+    var b = dh_widget_new(DhWidgetKind.BOX);
+    dh_widget_set_pref(b, 0, h);
+    return dh_widget_add_child(sw_root, b);
+}
+
+fn sw__button(i, name, width): i64 {
+    var b = dh_widget_new(DhWidgetKind.BUTTON);
+    dh_widget_set_text(b, name);
+    dh_widget_set_text_em(b, SW_BODY);
+    dh_widget_set_text_align(b, DhAlign.ALIGN_CENTER);
+    dh_widget_set_pref(b, width, 30);
+    dh_widget_set_align(b, DhAlign.ALIGN_CENTER);
+    sw__on_in(b, SwRole.SW_IS_EARLIER + i);
+    store64(&sw_buttons + i * 8, b);
+    return b;
+}
+
+# The widgets, once. -> the root of their tree.
+fn sw_new(): i64 {
+    sw_mute_n = 0;
+    sw_rows_n = 0;
+    sw_root = dh_widget_new(DhWidgetKind.WINDOW);
+    dh_widget_set_layout(sw_root, DhLayout.BOX_V);
+    dh_widget_set_padding(sw_root, SW_PAD);
+    dh_widget_set_gap(sw_root, 6);
+
+    var none = sw__aside(SW_SMALL);
+    sw__part("Theme", none);
+    sw_themes = dh_list_new_h(0);
+    sw__on_in(sw_themes, SwRole.SW_IS_THEMES);
+    dh_widget_set_pref(sw_themes, 0, SW_CARDS);
+    dh_widget_set_gap(sw_themes, 8);
+    var i = 0;
+    while (i < VIN_THEMES) {
+        var c = dh_canvas_new(&sw_card, i);
+        dh_list_add(sw_themes, c);
+        dh_widget_set_flex(c, 1);                            # four of one width, whatever the window has
+        i = i + 1;
+    }
+    dh_widget_add_child(sw_root, sw_themes);
+    sw__gap(8);
+
+    sw_using = sw__aside(SW_BODY);
+    sw__part("Wallpaper", sw_using);
+    sw_folder = sw__aside(SW_SMALL);
+    dh_widget_add_child(sw_root, sw_folder);
+    sw_pictures = dh_list_new(SW_ROW);
+    sw__on_in(sw_pictures, SwRole.SW_IS_PICTURES);
+    dh_widget_set_flex(sw_pictures, 1);
+    dh_widget_set_padding(sw_pictures, 2);
+    dh_widget_set_scrollbar(sw_pictures, 1);
+    dh_widget_add_child(sw_root, sw_pictures);
+    sw__gap(8);
+
+    sw_offset = sw__aside(SW_BODY);
+    sw__part("Clock", sw_offset);
+    var b = sw__line(SW_TIME + 10);
+    sw_time = sw__label(SW_TIME);
+    dh_widget_set_pref(sw_time, 86, SW_TIME + 10);
+    dh_widget_set_text(sw_time, &sw_txt_time);
+    dh_widget_add_child(b, sw_time);
+    sw_date = sw__aside(SW_BODY);
+    dh_widget_set_flex(sw_date, 1);
+    dh_widget_add_child(b, sw_date);
+    dh_widget_add_child(b, sw__button(0, "- 1 h", 58));
+    dh_widget_add_child(b, sw__button(1, "+ 1 h", 58));
+    dh_widget_add_child(b, sw__button(2, "- 15 min", 74));
+    dh_widget_add_child(b, sw__button(3, "+ 15 min", 74));
+    dh_widget_add_child(b, sw__button(4, "UTC", 48));
+    dh_widget_add_child(sw_root, b);
+    sw__gap(4);
+    sw_foot = sw__label(SW_SMALL);
+    dh_widget_set_text(sw_foot, &sw_txt_foot);
+    dh_widget_add_child(sw_root, sw_foot);
+
+    dh_widget_set_text(sw_using, &sw_txt_using);
+    dh_widget_set_text(sw_folder, &sw_txt_folder);
+    dh_widget_set_text(sw_offset, &sw_txt_offset);
+    dh_focus_set(sw_themes);
+    return sw_root;
+}
+
+# Begin with the settings under `home`: -> the root of the widgets.
+fn sw_open(home, follows): i64 {
+    sw_follows = follows;
+    store8(&sw_failed, 0);
+    vin_desk_open(&sw_desk, home);
+    vin_desk_look(&sw_desk, 1, sc_look());
+    if (sw_new() == 0) { return 0; }
+    sw__begin_in();
+    sw_show();
+    return sw_root;
+}
+
+# ============================================================================================
+# THE FOLDER
+# ============================================================================================
+
+# The folder of the picture that is in use, or ~/Pictures, or the home directory, or "/": the first of them that is
+# there.
+fn sw__begin_in(): i64 {
+    var full[4096];
+    var dir[4096];
+    if (load8(vin_desk_wallpaper(&sw_desk)) != 0) {
+        vin_desk_full(&sw_desk, vin_desk_wallpaper(&sw_desk), &full);
+        var at = sp_parent(&dir, &full);
+        if (sp_open(&dir) >= 0) { return sw__fill(&full + at); }
+    }
+    vin_desk_full(&sw_desk, "~/Pictures", &dir);
+    if (vin_desk_has_home(&sw_desk) == 1) {
+        if (sp_open(&dir) >= 0) { return sw__fill(0); }
+        vin_desk_full(&sw_desk, "~/", &dir);
+        var n = strlen(&dir);
+        if (n > 1) { store8(&dir + n - 1, 0); }
+        if (sp_open(&dir) >= 0) { return sw__fill(0); }
+    }
+    sp_open("/");
+    return sw__fill(0);
+}
+
+# Row `i` of the list, made if there is none yet. -> 0 without memory.
+fn sw__row(i): i64 {
+    if (sw_rows == 0) {
+        sw_rows = alloc((SP_MOST + 2) * 8);
+        if (sw_rows == 0) { return 0; }
+    }
+    if (i < sw_rows_made) { return load64(sw_rows + i * 8); }
+    var w = sw__label(SW_BODY);
+    if (w == 0) { return 0; }
+    dh_widget_set_indent(w, 6);                              # the mark of the one in use stands before it
+    store64(sw_rows + i * 8, w);
+    sw_rows_made = sw_rows_made + 1;
+    return w;
+}
+
+fn sw__add_row(text): i64 {
+    var w = sw__row(sw_rows_n);
+    if (w == 0) { return 0; }
+    dh_widget_set_text(w, text);
+    dh_list_add(sw_pictures, w);
+    sw_rows_n = sw_rows_n + 1;
+    return 1;
+}
+
+# The list anew for the folder that is open, with the bar on the entry `name`, or on the first line.
+fn sw__fill(name): i64 {
+    dh_list_select(sw_pictures, 0 - 1);
+    dh_list_scroll_to(sw_pictures, 0);
+    var c = dh_widget_first_child(sw_pictures);
+    while (c != 0) { dh_widget_remove(c); c = dh_widget_first_child(sw_pictures); }
+    sw_rows_n = 0;
+    sw__add_row("No picture");
+    sw_first = 1;
+    if (strlen(&sp_dir) > 1) {
+        var up[SP_PATH];
+        var k = vin_put(&sw_txt_up, 0, "Up to ");
+        sp_parent(&up, &sp_dir);
+        vin_desk_short(&sw_desk, &up, &sw_txt_up + k);
+        sw__add_row(&sw_txt_up);
+        sw_first = 2;
+    }
+    var at = 0;
+    var i = 0;
+    while (i < sp_count()) {
+        if (sw__add_row(sp_name(i)) == 0) { break; }
+        if (name != 0) { if (streq(sp_name(i), name) == 1) { at = sw_first + i; } }
+        i = i + 1;
+    }
+    dh_list_select(sw_pictures, at);
+    sw_to_sel = 1;
+    return sw_show();
+}
+# 1 = the row under the bar is brought into sight with the next frame, when the list has its size.
+var sw_to_sel = 0;
+
+# ============================================================================================
+# WHAT IT SAYS
+# ============================================================================================
+
+fn sw__copy(dst, a, b): i64 {
+    var k = vin_put(dst, 0, a);
+    k = vin_put(dst, k, b);
+    store8(dst + k, 0);
+    return dst;
+}
+
+# Everything that is shown, from the settings as they were read last.
+fn sw_show(): i64 {
+    var d = &sw_desk;
+    var t = 0 - 1;
+    if (vin_desk_ok(d, VinDesk.VIN_THEME) == 1) { t = vin_desk_theme(d); }
+    dh_list_select(sw_themes, t);
+
+    # ⚠ A line that is wrong says nothing: what the desktop shows then is not in the file.
+    var wall = vin_desk_wallpaper(d);
+    var ok = vin_desk_ok(d, VinDesk.VIN_WALLPAPER);
+    if (ok == 0) { sw__copy(&sw_txt_using, "", ""); }
+    elif (load8(wall) == 0) { sw__copy(&sw_txt_using, "none", ""); }
+    else { sw__copy(&sw_txt_using, wall, ""); }
+    var used[4096];
+    vin_desk_full(d, wall, &used);
+    var one[SP_PATH];
+    var i = 0;
+    while (i < sw_rows_n) {
+        var on = 0;
+        if (i == 0) { on = (ok == 1) & (load8(wall) == 0); }
+        elif ((i >= sw_first) && (load8(wall) != 0)) {
+            if (sp_what(i - sw_first) == SpWhat.SP_IS_PICTURE) {
+                sp_join(&one, &sp_dir, sp_name(i - sw_first));
+                on = streq(&one, &used);
+            }
+        }
+        dh_widget_set_marked(load64(sw_rows + i * 8), on);
+        i = i + 1;
+    }
+    vin_desk_short(d, &sp_dir, &one);
+    sw__copy(&sw_txt_folder, "in ", &one);
+    if (sp_count() == sp_folders) { sw__copy(&sw_txt_folder + strlen(&sw_txt_folder), ": no picture here", ""); }
+
+    var o[16];
+    if (vin_desk_ok(d, VinDesk.VIN_OFFSET) == 0) { sw__copy(&sw_txt_offset, "", ""); }
+    elif (vin_desk_offset(d) == VIN_NO_OFFSET) { sw__copy(&sw_txt_offset, "UTC, not set", ""); }
+    else { sw__copy(&sw_txt_offset, "UTC ", vin_offset_into(&o, vin_desk_offset(d))); }
+    sw_tick();
+    return sw__say();
+}
+
+fn sw__off(): i64 {
+    var off = vin_desk_offset(&sw_desk);
+    if (off == VIN_NO_OFFSET) { return 0; }
+    return off;
+}
+
+# The time that is shown. -> 1 when it is another one than before.
+fn sw_tick(): i64 {
+    var m = (sc_look() + sw__off()) / 60;
+    sc_time_into(&sw_txt_time, sw__off());
+    dh_widget_set_text(sw_date, sc_date_of(sw__off()));
+    if (m == sw_minute) { return 0; }
+    sw_minute = m;
+    return 1;
+}
+
+# The last line: what went wrong with a choice, else what is wrong in the file, else where all this is kept.
+fn sw__say(): i64 {
+    var d = &sw_desk;
+    if (load8(&sw_failed) != 0) { return sw__copy(&sw_txt_foot, &sw_failed, ""); }
+    if (vin_desk_has_home(d) == 0) { return sw__copy(&sw_txt_foot, "There is no home directory, so nothing can be kept.", ""); }
+    if (vin_desk_bad(d) != 0) {
+        var k = vin_put(&sw_txt_foot, 0, vin_desk_head(d));
+        return sw__copy(&sw_txt_foot + k, ": ", vin_desk_says(d));
+    }
+    var one[SP_PATH];
+    vin_desk_short(d, vin_desk_path(d), &one);
+    if (sw_follows == 0) { return sw__copy(&sw_txt_foot, "This is not the AGNOS desktop: it will find this in ", &one); }
+    return sw__copy(&sw_txt_foot, "Shown at once, and kept in ", &one);
+}
+fn sw_is_wrong(): i64 {
+    if (load8(&sw_failed) != 0) { return 1; }
+    return (vin_desk_has_home(&sw_desk) == 0) | (vin_desk_bad(&sw_desk) != 0);
+}
+
+# "`a` "`name`" `b`": what went wrong.
+fn sw__fail(a, name, b): i64 {
+    var k = vin_put(&sw_failed, 0, a);
+    if (name != 0) {
+        store8(&sw_failed + k, 34);
+        k = vin_put(&sw_failed, k + 1, name);
+        store8(&sw_failed + k, 34);
+        k = k + 1;
+    }
+    k = vin_put(&sw_failed, k, b);
+    store8(&sw_failed + k, 0);
+    return 0;
+}
+
+# ============================================================================================
+# WHAT IT DOES
+# ============================================================================================
+
+# Somebody chose `val` for the setting `k`: it is written, and what is shown is what the file says then. -> 1 when it
+# is so.
+fn sw_choose(k, val): i64 {
+    var d = &sw_desk;
+    store8(&sw_failed, 0);
+    var r = vin_desk_choose(d, k, val);
+    if (r == 0 - 27) {
+        if (vin_is_text(val) == 0) { sw__fail("The name of this file cannot stand in a line.", 0, ""); }
+        else { sw__fail("config.cyml has no room for one more line.", 0, ""); }
+    } elif ((r < 0) && (vin_desk_has_home(d) == 1)) {
+        vin_desk_look(d, 1, sc_look());
+        if (vin_desk_bad(d) != 0 - 1) {
+            var n[24];
+            store8(&n + vin_put_int(&n, 0, 0 - r), 0);
+            sw__fail("config.cyml cannot be written. Error ", 0, &n);
+        }
+    }
+    vin_desk_look(d, 1, sc_look());
+    sw_show();
+    return r >= 0;
+}
+
+fn sw_theme(i): i64 {
+    if ((i < 0) || (i >= VIN_THEMES)) { return 0; }
+    var t = vin_theme_at(i);
+    if (sw_choose(VinDesk.VIN_THEME, rupa_theme_name(t)) == 0) { return 0; }
+    # The desktop says it too, a moment later.
+    rupa_theme_set_active(t);
+    return 1;
+}
+
+# Row `i` of the list: no picture, the folder above, a folder, or a picture.
+fn sw_row(i): i64 {
+    var full[SP_PATH];
+    var name = 0;
+    store8(&sw_failed, 0);
+    if (i < 0) { return 0; }
+    if (i == 0) { return sw_choose(VinDesk.VIN_WALLPAPER, ""); }
+    if (i < sw_first) {
+        var was[SP_PATH];
+        memcpy(&was, &sp_dir, strlen(&sp_dir) + 1);
+        name = &was + sp_parent(&full, &was);
+    } else {
+        if (i - sw_first >= sp_count()) { return 0; }
+        if (sp_join(&full, &sp_dir, sp_name(i - sw_first)) == 0) { return 0; }
+        if (sp_what(i - sw_first) == SpWhat.SP_IS_PICTURE) { return sw_picture(&full, sp_name(i - sw_first)); }
+    }
+    var r = sp_open(&full);
+    if (r >= 0) { return sw__fill(name); }
+    var sel = dh_list_selected(sw_pictures);
+    sw__fill(0);
+    dh_list_select(sw_pictures, sel);
+    if (r == SpRead.SP_FULL) { sw__fail("There are more than 8,192 files in ", &full, "."); }
+    else { sw__fail("This folder cannot be read: ", &full, "."); }
+    return sw__say();
+}
+
+fn sw_picture(path, name): i64 {
+    var c = sp_check(path);
+    if (c == SpCheck.SP_UNREAD) { sw__fail("", name, " cannot be read."); }
+    if (c == SpCheck.SP_TOO_LARGE) { sw__fail("", name, " is larger than 16 MB."); }
+    if (c == SpCheck.SP_NO_PICTURE) { sw__fail("", name, " is no PNG or JPEG."); }
+    if (c != SpCheck.SP_GOOD) { sw__say(); return 0; }
+    var short[SP_PATH];
+    vin_desk_short(&sw_desk, path, &short);
+    return sw_choose(VinDesk.VIN_WALLPAPER, &short);
+}
+
+# The clock `by` seconds on, or back. ⚠ No farther than a place is: there it stays.
+fn sw_turn(by): i64 {
+    var off = sw__off() + by;
+    if (vin_offset_is(off) == 0) { return 0; }
+    var s[16];
+    return sw_choose(VinDesk.VIN_OFFSET, vin_offset_into(&s, off));
+}
+
+fn sw_do(role): i64 {
+    if (role == SwRole.SW_IS_THEMES) { return sw_theme(dh_list_selected(sw_themes)); }
+    if (role == SwRole.SW_IS_PICTURES) { return sw_row(dh_list_selected(sw_pictures)); }
+    if (role == SwRole.SW_IS_EARLIER) { return sw_turn(0 - 3600); }
+    if (role == SwRole.SW_IS_LATER) { return sw_turn(3600); }
+    if (role == SwRole.SW_IS_LESS) { return sw_turn(0 - 900); }
+    if (role == SwRole.SW_IS_MORE) { return sw_turn(900); }
+    return sw_choose(VinDesk.VIN_OFFSET, "");
+}
+
+# What dhancha hands on. ⭐ A theme is chosen as the bar moves; a picture by Enter or a click, for the desktop reads
+# the whole of each one.
+fn sw_event(w, ev): i64 {
+    var kind = dh_event_kind(ev);
+    var role = dh_widget_userdata(w);
+    if (kind == ACTIVATE) { sw_do(role); return 1; }
+    if ((kind == DH_EV_CHANGE) && (role == SwRole.SW_IS_THEMES)) { sw_do(role); return 1; }
+    if ((kind == POINTER_BTN) && (role == SwRole.SW_IS_PICTURES) && (dh_event_b(ev) == 1)) {
+        var i = dh_list_index_at(sw_pictures, dh_pointer_x(), dh_pointer_y());
+        if ((i < 0) || (dh_event_a(ev) != 1)) { return 0; }
+        dh_focus_set(sw_pictures);
+        store64(ev + DH_E_CONSUMED, 1);
+        dh_list_select(sw_pictures, i);
+        # ⛔ THE SECOND CLICK OF TWO DOES NOTHING: the first one opened a folder, and what lies there now nobody chose.
+        if (dh_click_count() == 1) { sw_row(i); }
+        return 1;
+    }
+    return 0;
+}
+
+# Look at the file, once a second. -> 1 when something else is to be drawn.
+fn sw_look(): i64 {
+    var again = vin_desk_look(&sw_desk, 0, sc_look());
+    if (again == 1) {
+        # Where no desktop says its theme, this window is in the one that is chosen.
+        if (sw_follows == 0) { rupa_theme_set_active(vin_theme_at(vin_desk_theme(&sw_desk))); }
+        sw_show();
+        return 1;
+    }
+    return sw_tick();
+}
+
+# ============================================================================================
+# WHAT IT LOOKS LIKE
+# ============================================================================================
+
+# The colours of the theme that is on now, for one frame.
+fn sw_colours(): i64 {
+    dh_widget_set_bg(sw_root, dh_theme_bg());
+    dh_widget_set_bg(sw_pictures, dh_theme_panel());
+    dh_widget_set_border(sw_pictures, dh_theme_line());
+    var i = 0;
+    while (i < sw_mute_n) { dh_widget_set_fg(load64(&sw_mute + i * 8), dh_theme_mute()); i = i + 1; }
+    dh_widget_set_fg(sw_foot, dh_theme_mute());
+    if (sw_is_wrong() == 1) { dh_widget_set_fg(sw_foot, dh_theme_alert()); }
+    i = 0;
+    while (i < 5) {
+        var b = load64(&sw_buttons + i * 8);
+        dh_widget_set_bg(b, dh_theme_widget());
+        dh_widget_set_border(b, dh_theme_line());
+        if (dh_hover_get() == b) { dh_widget_set_border(b, dh_theme_mute()); }
+        if (dh_has_keys(b) == 1) { dh_widget_set_border(b, dh_theme_accent()); }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn sw__col(c): i64 { return dh_theme_col(c); }
+
+# A theme, as a small desktop in its own colours, and its name. The bar of the list lies behind it, and shows around
+# it.
+fn sw_card(w, sds, cx, cy, cw, ch): i64 {
+    var i = dh_widget_userdata(w);
+    var t = vin_theme_at(i);
+    var x = dh_widget_x(w) + 3;
+    var y = dh_widget_y(w) + 3;
+    var wide = dh_widget_w(w) - 6;
+    var h = dh_widget_h(w) - 28;
+    dh_fill_rect_clip(sds, x, y, wide, h, sw__col(rupa_theme_bg(t)), cx, cy, cw, ch);
+    dh_rect_clip(sds, x, y, wide, h, sw__col(rupa_theme_line(t)), cx, cy, cw, ch);
+    # Its panel, with a name and the time
+    dh_fill_rect_clip(sds, x + 1, y + 1, wide - 2, 9, sw__col(rupa_theme_panel(t)), cx, cy, cw, ch);
+    dh_fill_rect_clip(sds, x + 6, y + 4, 18, 3, sw__col(rupa_theme_ink(t)), cx, cy, cw, ch);
+    dh_fill_rect_clip(sds, x + wide - 22, y + 4, 16, 3, sw__col(rupa_theme_mute(t)), cx, cy, cw, ch);
+    # A window that has the keys, with two lines of text and one that is marked
+    var wx = x + wide / 6;
+    var ww = wide * 2 / 3;
+    var wy = y + 20;
+    var wh = h - 30;
+    dh_fill_rect_clip(sds, wx, wy, ww, wh, sw__col(rupa_theme_panel(t)), cx, cy, cw, ch);
+    dh_rect_clip(sds, wx, wy, ww, wh, sw__col(rupa_theme_line(t)), cx, cy, cw, ch);
+    dh_fill_rect_clip(sds, wx, wy, ww, 2, sw__col(rupa_theme_accent(t)), cx, cy, cw, ch);
+    dh_fill_rect_clip(sds, wx + 6, wy + 9, ww / 2, 3, sw__col(rupa_theme_ink(t)), cx, cy, cw, ch);
+    dh_fill_rect_clip(sds, wx + 6, wy + 17, ww * 2 / 3, 3, sw__col(rupa_theme_mute(t)), cx, cy, cw, ch);
+    dh_fill_rect_clip(sds, wx + 6, wy + 25, ww / 3, 3, sw__col(rupa_theme_mute(t)), cx, cy, cw, ch);
+    var name = "Mudra dark";
+    if (i == 1) { name = "Shanta dark"; }
+    if (i == 2) { name = "Mudra light"; }
+    if (i == 3) { name = "Shanta light"; }
+    var ink = dh_theme_ink();
+    if ((dh_list_selected(sw_themes) == i) && (dh_has_keys(sw_themes) == 1)) { ink = dh_theme_on_accent(); }
+    var tw = dh_text_width(sl_font, name, SW_BODY);
+    return dh_draw_text_em(sds, sl_font, name, x + (wide - tw) / 2 - dh_text_inset(sl_font), y + h + 4, SW_BODY, cx, cy, cw, ch, ink);
+}
+
+# One frame onto `sds`: every widget in its place, and all of it drawn.
+fn sw_frame(sds): i64 {
+    var w = sd_surface_width(sds);
+    var h = sd_surface_height(sds);
+    sw_colours();
+    dh_layout_apply(sw_root, w, h);
+    if (sw_to_sel == 1) {
+        sw_to_sel = 0;
+        dh_list_scroll_to_sel(sw_pictures);
+        dh_layout_apply(sw_root, w, h);
+    }
+    return dh_draw_widget(sds, sw_root, sl_font, 0, 0, w, h);
+}

@@ -1,0 +1,19 @@
+# main.cyr — the entry point.
+include "src/lib.cyr"
+include "src/version_str.cyr"
+
+fn m_say(s): i64 { return file_write(1, s, strlen(s)); }
+
+fn main() {
+    alloc_init();
+    args_init();
+    if (argc() < 2) { return ss_run(); }
+    if (streq(argv(1), "--version") == 1) { m_say(SETTLE_VERSION); return 0; }
+    m_say("settle — the settings of the AGNOS desktop: the theme, the wallpaper and the clock.\n");
+    m_say("They are kept in ~/.aethersafha/config.cyml, which the desktop follows while it runs.\n\n");
+    m_say("  settle             open the window\n  settle --version\n");
+    if (streq(argv(1), "--help") == 1) { return 0; }
+    return 1;
+}
+var r = main();
+sys_exit_group(r);

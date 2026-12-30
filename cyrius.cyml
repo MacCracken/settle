@@ -1,0 +1,67 @@
+[package]
+name = "settle"
+version = "${file:VERSION}"
+description = "settle — the settings of the AGNOS desktop in a window: the theme, the wallpaper and the clock, changed with the mouse or the keys and shown at once."
+license = "AGPL-3.0-only"
+repository = "https://github.com/MacCracken/settle"
+language = "cyrius"
+cyrius = "6.7.24"
+
+[build]
+entry = "src/main.cyr"
+output = "build/settle"
+
+[deps]
+stdlib = ["string", "fmt", "alloc", "vec", "str", "syscalls", "io", "fs", "args", "result", "chrono"]
+
+# What the window's widgets are drawn with. dhancha and cylander name these as their own needs, at these tags.
+[deps.sadish]
+git = "https://github.com/MacCracken/sadish.git"
+tag = "0.12.2"
+modules = ["dist/sadish.cyr"]
+
+[deps.rupa]
+git = "https://github.com/MacCracken/rupa.git"
+tag = "0.2.3"
+modules = ["dist/rupa.cyr"]
+
+[deps.rekha]
+git = "https://github.com/MacCracken/rekha.git"
+tag = "1.3.1"
+modules = ["dist/rekha.cyr"]
+
+[deps.kashi]
+git = "https://github.com/MacCracken/kashi.git"
+tag = "1.5.0"
+modules = ["src/font_data.cyr"]
+
+[deps.setu]
+git = "https://github.com/MacCracken/setu.git"
+tag = "0.12.0"
+modules = ["dist/setu.cyr"]
+
+[deps.takhti]
+git = "https://github.com/MacCracken/takhti.git"
+tag = "0.1.0"
+modules = ["dist/takhti.cyr"]
+
+[deps.dhancha]
+git = "https://github.com/MacCracken/dhancha.git"
+tag = "0.15.0"
+modules = ["dist/dhancha.cyr"]
+
+# The window itself, on aethersafha and on Wayland alike.
+[deps.cylander]
+git = "https://github.com/MacCracken/cylander.git"
+tag = "0.3.0"
+modules = ["dist/cylander.cyr"]
+
+# The settings file: which lines there are, what may stand in them, and changing one. The desktop has the same.
+[deps.vinyasa]
+git = "https://github.com/MacCracken/vinyasa.git"
+path = "../vinyasa"
+tag = "0.1.0"
+modules = ["dist/vinyasa.cyr"]
+
+[test]
+stdlib = ["assert"]
