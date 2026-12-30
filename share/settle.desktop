@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=settle
+GenericName=Settings
+Comment=The theme, the wallpaper and the clock of the AGNOS desktop
+Keywords=preferences;theme;wallpaper;picture;clock;time;
+Exec=settle
+Terminal=false
+Categories=Settings;DesktopSettings;

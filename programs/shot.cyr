@@ -1,0 +1,59 @@
+# shot.cyr — the window as a picture, without a desktop: shot HOME THEME WIDTH HEIGHT FILE.ppm [bitmap]
+#
+# THEME is 0 to 3 and what the desktop shows; the settings are those under HOME. It says where the cards, the rows and
+# the buttons are, for scripts/desktop-test.py to click on: "card 0 20 48 139 112".
+include "src/lib.cyr"
+
+fn s_num(s): i64 { var v = 0; while (load8(s) != 0) { v = v * 10 + load8(s) - 48; s = s + 1; } return v; }
+
+fn s_where(what, i, w): i64 {
+    var b[128];
+    var k = vin_put(&b, 0, what);
+    var v: i64[5];
+    v[0] = i;
+    v[1] = dh_widget_x(w);
+    v[2] = dh_widget_y(w);
+    v[3] = dh_widget_w(w);
+    v[4] = dh_widget_h(w);
+    i = 0;
+    while (i < 5) { store8(&b + k, 32); k = vin_put_int(&b, k + 1, v[i]); i = i + 1; }
+    store8(&b + k, 10);
+    return file_write(1, &b, k + 1);
+}
+
+fn main() {
+    alloc_init();
+    args_init();
+    if (argc() < 6) { return 2; }
+    if (argc() == 6) { sl_fonts(); }
+    rupa_theme_set_active(vin_theme_at(s_num(argv(2))));
+    sw_open(argv(1), 1);
+    var w = s_num(argv(3));
+    var h = s_num(argv(4));
+    var sds = sd_surface_new(w, h);
+    sw_frame(sds);
+    var j = 0;
+    while (j < VIN_THEMES) { s_where("card", j, dh_list_row_at(sw_themes, j)); j = j + 1; }
+    j = 0;
+    while (j < sw_rows_n) { s_where("row", j, load64(sw_rows + j * 8)); j = j + 1; }
+    j = 0;
+    while (j < 5) { s_where("button", j, load64(&sw_buttons + j * 8)); j = j + 1; }
+    var out = alloc(w * h * 3 + 32);
+    var k = vin_put(out, 0, "P6\n");
+    k = vin_put_int(out, k, w);
+    k = vin_put(out, k, " ");
+    k = vin_put_int(out, k, h);
+    k = vin_put(out, k, "\n255\n");
+    var i = 0;
+    while (i < w * h) {
+        var c = load32(sd_surface_pixels(sds) + 4 * i);
+        store8(out + k, (c >> 16) & 255);
+        store8(out + k + 1, (c >> 8) & 255);
+        store8(out + k + 2, c & 255);
+        k = k + 3;
+        i = i + 1;
+    }
+    return file_write_all(argv(5), out, k) < 0;
+}
+var r = main();
+sys_exit_group(r);

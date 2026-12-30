@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_call:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build & Test
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Cyrius toolchain
+        # The cyrius.cyml `[package].cyrius` pin is the single source of truth
+        # for the toolchain version — no version is hardcoded in this YAML. Use
+        # the upstream installer so the versioned ~/.cyrius/versions/<ver>/
+        # layout matches how cyrius resolves the pin.
+        run: |
+          set -e
+          CYRIUS_VERSION="$(grep '^cyrius = ' cyrius.cyml | head -1 | sed 's/cyrius = "\(.*\)"/\1/')"
+          echo "Installing Cyrius $CYRIUS_VERSION"
+          # Download, then run. In `curl … | sh` a failed download is an empty script, which
+          # succeeds, and the next step finds no `cyrius`.
+          curl -sSf --retry 5 --retry-all-errors -o "$RUNNER_TEMP/install.sh" \
+            https://raw.githubusercontent.com/MacCracken/cyrius/main/scripts/install.sh
+          CYRIUS_VERSION="$CYRIUS_VERSION" sh "$RUNNER_TEMP/install.sh"
+          echo "$HOME/.cyrius/bin" >> "$GITHUB_PATH"
+
+      - name: Resolve dependencies
+        run: |
+          rm -rf lib
+          mkdir lib
+          cyrius deps
+
+      - name: Tools for the checks
+        # The other target, and the font that the window is laid out for.
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-user fonts-liberation
+
+      - name: Gates
+        # Format, lint, every suite with both fonts, and the builds for Linux, aarch64 and AGNOS.
+        run: bash scripts/gates.sh

@@ -26,12 +26,18 @@ enum SpRoom {
     SR_OFFS    = 528384;     # 8 bytes for each name
     SR_AT      = 593920;     # what is shown, in its order: the name's address
     SR_WHAT    = 659456;
-    SR_SIZE    = 724992;
+    SR_SHOWN   = 724992;     # the names of the folders once more, each with a '/' behind it
+    SR_SIZE    = 1257472;
 }
 
 fn sp_count(): i64 { return sp_n; }
 fn sp_name(i): i64 { return load64(sp_room + SR_AT + i * 8); }
 fn sp_what(i): i64 { return load64(sp_room + SR_WHAT + i * 8); }
+# As it is shown: a folder has a '/' at its end.
+fn sp_shown(i): i64 {
+    if (sp_what(i) == SpWhat.SP_IS_PICTURE) { return sp_name(i); }
+    return load64(sp_room + SR_OFFS + i * 8);
+}
 
 fn sp__low(c): i64 { if ((c >= 65) && (c <= 90)) { return c + 32; } return c; }
 
@@ -126,6 +132,18 @@ fn sp__read(path): i64 {
     }
     sp_n = got;
     sp__sort();
+    # SR_OFFS has done its work, and has the addresses of these now.
+    var to = sp_room + SR_SHOWN;
+    i = 0;
+    while (i < sp_folders) {
+        var k = strlen(sp_name(i));
+        store64(offs + i * 8, to);
+        memcpy(to, sp_name(i), k);
+        store8(to + k, 47);
+        store8(to + k + 1, 0);
+        to = to + k + 2;
+        i = i + 1;
+    }
     return got;
 }
 

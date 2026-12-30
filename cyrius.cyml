@@ -59,7 +59,7 @@ modules = ["dist/cylander.cyr"]
 # The settings file: which lines there are, what may stand in them, and changing one. The desktop has the same.
 [deps.vinyasa]
 git = "https://github.com/MacCracken/vinyasa.git"
-path = "../vinyasa"
+# path = "../vinyasa"
 tag = "0.1.0"
 modules = ["dist/vinyasa.cyr"]
 

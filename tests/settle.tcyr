@@ -1,0 +1,633 @@
+# settle.tcyr — the window without a desktop: keys and a pointer go in as dhancha's loop has them, and what comes out
+# is the file, the texts, and the pixels of a frame. With "bitmap" as its argument once more with the font that is
+# always there. The home directory is one of this run's own under /tmp, and goes at the end.
+include "lib/assert.cyr"
+include "src/lib.cyr"
+
+var t_home[16];                # ⚠ module scope: 128 bytes
+var t_p[256];
+var t_big[2100];
+var t_surf = 0;
+var t_sds = 0;
+var t_now = 0;
+
+fn t_at(name): i64 {
+    var k = vin_put(&t_p, 0, &t_home);
+    k = vin_put(&t_p, k, name);
+    store8(&t_p + k, 0);
+    return &t_p;
+}
+fn t_put(name, s, n): i64 {
+    var fd = file_open(t_at(name), O_WRONLY | O_CREAT | O_TRUNC, 384);
+    file_write(fd, s, n);
+    return file_close(fd);
+}
+var T_PNG = "\x89PNG\r\n\x1a\n....";
+fn t_png(name): i64 { return t_put(name, T_PNG, 12); }
+
+# The settings are `s`; 0 = there are none.
+fn t_file(s): i64 {
+    if (s == 0) { return xunlink(t_at("/.aethersafha/config.cyml")); }
+    xmkdir(t_at("/.aethersafha"), 448);
+    return t_put("/.aethersafha/config.cyml", s, strlen(s));
+}
+# Does a line of the file say this?
+fn t_has(line, what): i64 {
+    var n = file_read_all(t_at("/.aethersafha/config.cyml"), &t_big, 16384);
+    if (n < 0) { n = 0; }
+    store8(&t_big + n, 0);
+    var k = strlen(line);
+    var i = 0;
+    var got = 0;
+    while (i + k <= n) {
+        if (memeq(&t_big + i, line, k) == 1) { if ((i == 0) || (load8(&t_big + i - 1) == 10)) { got = 1; } }
+        i = i + 1;
+    }
+    if (got == 0) { file_write(1, &t_big, n); }
+    return assert_eq(got, 1, what);
+}
+fn t_same(got, want, what): i64 {
+    if (streq(got, want) == 0) { file_write(1, got, strlen(got)); file_write(1, "\n", 1); }
+    return assert_eq(streq(got, want), 1, what);
+}
+
+fn t_frame(): i64 {
+    dh_frame_arena_set(ss_arena);
+    if (ss_arena != 0) { arena_reset(ss_arena); }
+    sw_frame(t_sds);
+    dh_frame_arena_set(0);
+    return 0;
+}
+fn t_size(w, h): i64 {
+    if (t_sds != 0) { if ((sd_surface_width(t_sds) == w) && (sd_surface_height(t_sds) == h)) { return t_frame(); } }
+    t_sds = sd_surface_new(w, h);
+    dh_surface_resize(t_surf, w, h);
+    return t_frame();
+}
+# The window with the settings `s`.
+fn t_open(s): i64 {
+    t_file(s);
+    dh_reset_input();
+    dh_keys_reset();
+    if (ss_arena == 0) { ss_arena = arena_new_growable(1 << 20); }
+    t_now = t_now + 100000;
+    rupa_theme_set_active(vin_theme_at(0));
+    var root = sw_open(&t_home, 1);
+    if (t_surf == 0) { t_surf = dh_surface_new(SW_W, SW_H); }
+    dh_surface_set_root(t_surf, root);
+    return t_size(SW_W, SW_H);
+}
+fn t_feed(kind, a, b): i64 {
+    var ev = dh_event_scratch(kind);
+    dh_event_set_payload(ev, a, b);
+    t_now = t_now + 1;
+    return dh_loop_feed(t_surf, ev, t_now);
+}
+fn t_key(usage): i64 { t_feed(KEY, usage, 1); t_feed(KEY, usage, 0); return t_frame(); }
+enum TKey { T_ENTER = 0x28; T_TAB = 0x2B; T_SPACE = 0x2C; T_RIGHT = 0x4F; T_LEFT = 0x50; T_DOWN = 0x51; T_UP = 0x52;
+    T_HOME = 0x4A; T_END = 0x4D; }
+
+fn t_press(x, y, button): i64 {
+    t_feed(POINTER_MOVE, x, y);
+    t_feed(POINTER_BTN, button, 1);
+    t_feed(POINTER_BTN, button, 0);
+    return t_frame();
+}
+# A click some time after the last one.
+fn t_click(w): i64 {
+    t_now = t_now + 5000;
+    return t_press(dh_widget_x(w) + dh_widget_w(w) / 2, dh_widget_y(w) + dh_widget_h(w) / 2, 1);
+}
+fn t_row(i): i64 { return load64(sw_rows + i * 8); }
+fn t_button(i): i64 { return load64(&sw_buttons + i * 8); }
+# The row that shows `text`, or -1.
+fn t_row_of(text): i64 {
+    var i = 0;
+    while (i < sw_rows_n) { if (streq(dh_widget_text(t_row(i)), text) == 1) { return i; } i = i + 1; }
+    return 0 - 1;
+}
+fn t_marked(): i64 {
+    var i = 0;
+    var at = 0 - 1;
+    var n = 0;
+    while (i < sw_rows_n) { if (dh_widget_marked(t_row(i)) == 1) { at = i; n = n + 1; } i = i + 1; }
+    if (n > 1) { return 0 - 2; }
+    return at;
+}
+fn t_px(x, y): i64 { return load32(sd_surface_pixels(t_sds) + 4 * (y * sd_surface_width(t_sds) + x)) & 0xFFFFFF; }
+# How many pixels of a rectangle have the colour, as dhancha has it.
+fn t_count(col, x, y, w, h): i64 {
+    var n = 0;
+    var j = y;
+    while (j < y + h) {
+        var i = x;
+        while (i < x + w) { if (t_px(i, j) == (col & 0xFFFFFF)) { n = n + 1; } i = i + 1; }
+        j = j + 1;
+    }
+    return n;
+}
+fn t_in(col, w): i64 { return t_count(col, dh_widget_x(w), dh_widget_y(w), dh_widget_w(w), dh_widget_h(w)); }
+
+fn t_folder(): i64 {
+    test_group("a folder");
+    var ends = "a.png|a.PNG|a.jpg|a.Jpeg|";
+    var not = "png|.png|a.pn|a.png.txt|a.gif|";
+    var is = sp_is_picture("a.png") & sp_is_picture("a.PNG") & sp_is_picture("a.jpg") & sp_is_picture("a.Jpeg");
+    assert_eq(is, 1, ends);
+    is = sp_is_picture("png") | sp_is_picture(".png") | sp_is_picture("a.png.txt") | sp_is_picture("a.gif");
+    assert_eq(is, 0, not);
+    assert_eq(sp_open(t_at("/none")), SP_CANNOT, "one that is not there");
+    assert_eq(sp_count(), 0, "  shows nothing");
+    assert_eq(sp_open(t_at("/Pictures")), 7, "seven of the ten things in ~/Pictures");
+    var want = "holiday/|Old/|alps.jpeg|dunes.png|Harbour.jpg|harbour.jpg|night sky.png|";
+    var at = 0;
+    var i = 0;
+    while (i < 7) {
+        var k = 0;
+        var name = sp_shown(i);
+        while ((load8(want + at + k) != 124) && (load8(want + at + k) == load8(name + k))) { k = k + 1; }
+        assert_eq((load8(want + at + k) == 124) & (load8(name + k) == 0), 1, name);
+        at = at + k + 1;
+        i = i + 1;
+    }
+    assert_eq(sp_folders, 2, "  the folders first");
+    t_same(sp_name(1), "Old", "  whose names are without the '/'");
+    assert_eq(sp_open(t_at("/none")), SP_CANNOT, "from there to one that is not there");
+    assert_eq(sp_count(), 7, "  what was shown stays");
+    t_same(&sp_dir, t_at("/Pictures"), "  in the folder it was");
+    var h0 = alloc_used();
+    i = 0;
+    while (i < 3000) { sp_open(t_at("/Pictures/holiday")); i = i + 1; }
+    assert_eq(alloc_used() - h0, 0, "read three thousand times: 0 B");
+    assert_eq(sp_open(t_at("/Pictures")), 7, "  and it can still be read");
+    var s[256];
+    assert_eq(sp_parent(&s, "/a/b/c.png"), 5, "the last part of a path");
+    t_same(&s, "/a/b", "  and what is above it");
+    sp_parent(&s, "/a");
+    t_same(&s, "/", "above a folder at the top is /");
+    sp_join(&s, "/", "a");
+    t_same(&s, "/a", "a name in /");
+    sp_join(&s, "/a", "b");
+    t_same(&s, "/a/b", "  and in another one");
+    memset(&t_big, 97, 2100);
+    store8(&t_big + 2045, 0);
+    assert_eq(sp_join(&t_big + 4096, "/", &t_big), 1, "2,047 bytes with its end");
+    store8(&t_big + 2045, 97);
+    store8(&t_big + 2046, 0);
+    assert_eq(sp_join(&t_big + 4096, "/", &t_big), 0, "  and no byte more");
+    assert_eq(sp_check(t_at("/Pictures/dunes.png")), SP_GOOD, "a PNG");
+    assert_eq(sp_check(t_at("/Pictures/alps.jpeg")), SP_GOOD, "a JPEG");
+    assert_eq(sp_check(t_at("/Pictures/Harbour.jpg")), SP_NO_PICTURE, "one that is only called that");
+    assert_eq(sp_check(t_at("/Pictures/Old")), SP_NO_PICTURE, "a folder");
+    assert_eq(sp_check(t_at("/Pictures/none")), SP_UNREAD, "one that is not there");
+    return assert_eq(sp_check(t_at("/large.png")), SP_TOO_LARGE, "one of more than 16 MB");
+}
+
+# ⛔ A folder with more in it than there is room for is not shown, and what was shown before is there still.
+fn t_full(make): i64 {
+    var name[64];
+    if (make == 1) { xmkdir(t_at("/full"), 448); }
+    var i = 0;
+    while (i <= SP_MOST) {
+        var k = vin_put(&name, 0, "/full/");
+        store8(&name + vin_put_int(&name, k, i), 0);
+        if (make == 1) { t_put(&name, "", 0); } else { xunlink(t_at(&name)); }
+        i = i + 1;
+    }
+    if (make == 0) { return xrmdir(t_at("/full")); }
+    test_group("a folder with more than 8,192 files");
+    t_open("wallpaper = \"~/Pictures/dunes.png\"\n");
+    var full[256];
+    memcpy(&full, t_at("/full"), strlen(t_at("/full")) + 1);
+    assert_eq(sp_open(&full), SP_FULL, "is not read");
+    t_same(sp_name(0), "holiday", "  and the one before it is there still");
+    t_same(sp_shown(0), "holiday/", "  as it was shown");
+    t_open("wallpaper = \"/none/a.png\"\n");
+    sp_open(&t_home);
+    sw__fill(0);
+    t_frame();
+    t_click(t_row(t_row_of("full/")));
+    var says[320];
+    var n = vin_put(&says, 0, "There are more than 8,192 files in \"");
+    n = vin_put(&says, n, &full);
+    n = vin_put(&says, n, "\".");
+    store8(&says + n, 0);
+    t_same(&sw_txt_foot, &says, "a click on it says so");
+    return t_same(&sw_txt_folder, "in ~", "  and stays");
+}
+
+# Many of them, in the order of their names however the disk has them.
+fn t_many(): i64 {
+    test_group("a folder with a thousand pictures");
+    var name[64];
+    xmkdir(t_at("/many"), 448);
+    var i = 0;
+    while (i < 1000) {
+        var k = vin_put(&name, 0, "/many/p");
+        store8(&name + vin_put_int(&name, k, 1000 + (i * 7919) % 1000), 0);
+        memcpy(&name + strlen(&name), ".png", 5);
+        t_put(&name, "", 0);
+        i = i + 1;
+    }
+    assert_eq(sp_open(t_at("/many")), 1000, "all of them");
+    var right = 1;
+    i = 1;
+    while (i < 1000) { if (sp__behind(1, sp_name(i), 1, sp_name(i - 1)) == 0) { right = 0; } i = i + 1; }
+    assert_eq(right, 1, "  in order");
+    t_same(sp_name(999), "p1999.png", "  to the last");
+    i = 0;
+    while (i < 1000) {
+        var k2 = vin_put(&name, 0, "/many/p");
+        store8(&name + vin_put_int(&name, k2, 1000 + i), 0);
+        memcpy(&name + strlen(&name), ".png", 5);
+        xunlink(t_at(&name));
+        i = i + 1;
+    }
+    return xrmdir(t_at("/many"));
+}
+
+fn t_clock(): i64 {
+    test_group("the clock");
+    var s[16];
+    sc_epoch = 1798295520;                                   # Sat 26 Dec 2026, 14:32 UTC
+    t_same(sc_time_into(&s, 0), "14:32", "14:32");
+    t_same(sc_date_of(0), "Sat 26 Dec", "Sat 26 Dec");
+    t_same(sc_time_into(&s, 0 - 28800), "06:32", "eight hours west");
+    t_same(sc_time_into(&s, 34200), "00:02", "nine and a half east");
+    t_same(sc_date_of(34200), "Sun 27 Dec", "  is the next day");
+    sc_epoch = 951782400;
+    t_same(sc_date_of(0), "Tue 29 Feb", "the 29th of February 2000");
+    t_same(sc_date_of(86400), "Wed 1 Mar", "  and the day after");
+    sc_epoch = 1798761600;
+    t_same(sc_date_of(0), "Fri 1 Jan", "the first of a year");
+    t_same(sc_date_of(0 - 60), "Thu 31 Dec", "  and a minute before");
+    sc_epoch = 0;
+    t_same(sc_time_into(&s, 0), "--:--", "no time");
+    t_same(sc_date_of(0), "", "  no date");
+    return sc_look();
+}
+
+fn t_themes(): i64 {
+    test_group("the theme");
+    t_open("# mine\ntheme = \"mudra-dark\"  # best\n");
+    assert_eq(dh_list_selected(sw_themes), 0, "the one of the file is marked");
+    assert_eq(dh_has_keys(sw_themes), 1, "the keys go to the themes first");
+    t_key(T_RIGHT);
+    t_has("theme = \"shanta-dark\"  # best", "Right: the next one is in the file, and the rest of it as it was");
+    assert_eq(rupa_theme_active(), vin_theme_at(1), "  and this window has it at once");
+    t_key(T_RIGHT);
+    t_key(T_RIGHT);
+    t_has("theme = \"shanta-light\"", "two on");
+    t_key(T_RIGHT);
+    assert_eq(dh_list_selected(sw_themes), 3, "at the end it stays");
+    t_key(T_HOME);
+    t_has("theme = \"mudra-dark\"", "Home is the first one");
+    t_click(dh_list_row_at(sw_themes, 2));
+    t_has("theme = \"mudra-light\"", "a click");
+    # Somebody else changes it.
+    t_file("theme = \"shanta-light\"\n");
+    assert_eq(sw_look(), 1, "changed outside, it is seen");
+    assert_eq(dh_list_selected(sw_themes), 3, "  and marked");
+    t_file("theme = \"mudra\"\n");
+    sw_look();
+    t_frame();
+    assert_eq(dh_list_selected(sw_themes), 0 - 1, "a theme there is none of: none is marked");
+    t_same(&sw_txt_foot, "config.cyml, line 1: There is no theme \"mudra\".", "  and it says what is wrong");
+    assert_eq(t_in(dh_theme_alert(), sw_foot) > 0, 1, "  in the colour of what is broken");
+    t_click(dh_list_row_at(sw_themes, 1));
+    t_has("theme = \"shanta-dark\"", "a click puts it right");
+    t_same(&sw_txt_foot, "Shown at once, and kept in ~/.aethersafha/config.cyml", "  and nothing is wrong any more");
+    # ⛔ Where the file cannot be read it is not written, and it is said.
+    memset(&t_big, 35, 16700);
+    t_put("/.aethersafha/config.cyml", &t_big, 16700);
+    sw_look();
+    t_key(T_HOME);
+    t_same(&sw_txt_foot, "config.cyml: It is longer than 16 KB.", "a file that is too long");
+    assert_eq(file_read_all(t_at("/.aethersafha/config.cyml"), &t_big, 16800), 16700, "  is as long as it was");
+    assert_eq(rupa_theme_active(), vin_theme_at(1), "  and the theme is not another one");
+    t_put("/.aethersafha/config.cyml", &t_big, 16384);
+    sw_look();
+    sw_theme(3);
+    return t_same(&sw_txt_foot, "config.cyml has no room for one more line.", "a full one");
+}
+
+fn t_pictures(): i64 {
+    test_group("the wallpaper");
+    t_open("wallpaper = \"~/Pictures/dunes.png\"\n");
+    t_same(&sp_dir, t_at("/Pictures"), "it begins in the folder of the picture that is in use");
+    t_same(&sw_txt_using, "~/Pictures/dunes.png", "  which it names");
+    t_same(&sw_txt_folder, "in ~/Pictures", "  and the folder");
+    assert_eq(t_marked(), t_row_of("dunes.png"), "it is marked, and no other");
+    assert_eq(dh_list_selected(sw_pictures), t_row_of("dunes.png"), "  with the bar on it");
+    t_same(dh_widget_text(t_row(0)), "No picture", "the first line is none");
+    t_same(dh_widget_text(t_row(1)), "Up to ~", "the second one the way up");
+    t_key(T_TAB);
+    assert_eq(dh_has_keys(sw_pictures), 1, "Tab: the keys go there");
+    t_key(T_UP);
+    assert_eq(dh_list_selected(sw_pictures), t_row_of("alps.jpeg"), "Up moves the bar");
+    t_has("wallpaper = \"~/Pictures/dunes.png\"", "  and chooses nothing");
+    t_key(T_ENTER);
+    t_has("wallpaper = \"~/Pictures/alps.jpeg\"", "Enter does");
+    assert_eq(t_marked(), t_row_of("alps.jpeg"), "  and the mark goes with it");
+    t_click(t_row(t_row_of("night sky.png")));
+    t_has("wallpaper = \"~/Pictures/night sky.png\"", "a click");
+    t_press(dh_widget_x(t_row(0)) + 20, dh_widget_y(t_row(0)) + 5, 3);
+    t_has("wallpaper = \"~/Pictures/night sky.png\"", "the middle button does nothing");
+    t_key(T_UP);
+    t_now = t_now + 5000;
+    t_press(dh_widget_x(sw_pictures) + 20, dh_widget_y(sw_pictures) + dh_widget_h(sw_pictures) - 4, 1);
+    t_has("wallpaper = \"~/Pictures/night sky.png\"", "  nor a click below the last row");
+    t_click(t_row(0));
+    t_has("wallpaper = \"\"", "none");
+    t_same(&sw_txt_using, "none", "  is what it says");
+    assert_eq(t_marked(), 0, "  and marks");
+    t_click(t_row(t_row_of("Harbour.jpg")));
+    t_same(&sw_txt_foot, "\"Harbour.jpg\" is no PNG or JPEG.", "one that is only called that is refused");
+    t_has("wallpaper = \"\"", "  and not written");
+    # Into a folder and out again.
+    t_click(t_row(t_row_of("holiday/")));
+    t_same(&sw_txt_folder, "in ~/Pictures/holiday", "a folder opens");
+    t_file("wallpaper = \"~/Pictures/dunes.png\"\n");
+    sw_look();
+    assert_eq(t_marked(), 0 - 1, "  the picture of the same name in it is not the one in use");
+    assert_eq(load8(&sw_failed), 0, "  and what was wrong before is gone");
+    assert_eq(sw_rows_n, 5, "  with a folder, two pictures and the two lines above");
+    # ⛔ The second click of two is on what lies there now.
+    t_now = t_now + 5000;
+    t_press(dh_widget_x(t_row(2)) + 20, dh_widget_y(t_row(2)) + 5, 1);
+    t_same(&sw_txt_folder, "in ~/Pictures/holiday/empty: no picture here", "a click into the next one");
+    assert_eq(dh_list_selected(sw_pictures), 0, "  with the bar on the first line");
+    t_has("wallpaper = \"~/Pictures/dunes.png\"", "⛔ and no picture was chosen by it, nor taken away");
+    t_file("wallpaper = \"\"\n");
+    sw_look();
+    t_press(dh_widget_x(t_row(1)) + 20, dh_widget_y(t_row(1)) + 5, 1);
+    var now = t_row_of("Up to ~/Pictures");
+    t_press(dh_widget_x(t_row(1)) + 20, dh_widget_y(t_row(1)) + 5, 1);
+    assert_eq((now == 1) & (sw_rows_n == 5), 1, "two clicks on Up go up once");
+    assert_eq(dh_list_selected(sw_pictures), t_row_of("empty/"), "  and the second one leaves the bar where it is");
+    t_now = t_now + 5000;
+    t_key(T_HOME);
+    t_key(T_DOWN);
+    t_key(T_ENTER);
+    t_same(&sw_txt_folder, "in ~/Pictures", "Enter on Up");
+    assert_eq(dh_list_selected(sw_pictures), t_row_of("holiday/"), "  leaves the bar on the folder it came from");
+    # A name that no line can have.
+    t_png("/Pictures/a\nb.png");
+    sp_open(t_at("/Pictures"));
+    sw__fill(0);
+    t_frame();
+    t_click(t_row(t_row_of("a\nb.png")));
+    t_same(&sw_txt_foot, "The name of this file cannot stand in a line.", "a name with a line end in it is refused");
+    t_has("wallpaper = \"\"", "  and not written");
+    xunlink(t_at("/Pictures/a\nb.png"));
+    # Where it begins.
+    t_open("wallpaper = \"~/gone/x.png\"\n");
+    t_same(&sw_txt_folder, "in ~/Pictures", "when that folder is not there: ~/Pictures");
+    assert_eq(t_marked(), 0 - 1, "  and no mark");
+    t_open(0);
+    assert_eq(t_marked(), 0, "without a file it is no picture");
+    # ⚠ A folder that may not be read is none, either. Nothing to see for root.
+    sys_chmod(t_at("/Pictures"), 0);
+    t_open(0);
+    if (sys_getuid() != 0) {
+        t_same(&sw_txt_folder, "in ~", "without ~/Pictures: ~");
+        t_same(dh_widget_text(t_row(1)), "Up to /tmp", "  with the way up from there");
+        t_click(t_row(t_row_of("Pictures/")));
+        var no[128];
+        var k = vin_put(&no, 0, "This folder cannot be read: \"");
+        k = vin_put(&no, k, t_at("/Pictures"));
+        k = vin_put(&no, k, "\".");
+        store8(&no + k, 0);
+        t_same(&sw_txt_foot, &no, "a click on it says so");
+        t_same(&sw_txt_folder, "in ~", "  and stays");
+    }
+    sys_chmod(t_at("/Pictures"), 448);
+    t_open("wallpaper = \"/a.png\"\n");
+    t_same(&sp_dir, "/", "with a picture in / it begins in /");
+    assert_eq(sw_first, 1, "  which has no way up");
+    return t_same(dh_widget_text(t_row(0)), "No picture", "  but the first line");
+}
+
+fn t_turns(): i64 {
+    test_group("the offset");
+    t_open("theme = \"mudra-dark\"\n");
+    t_same(&sw_txt_offset, "UTC, not set", "not said");
+    var i = 0;
+    while (i < 8) { t_click(t_button(0)); i = i + 1; }
+    t_has("utc-offset = \"-08:00\"", "eight times an hour back");
+    t_same(&sw_txt_offset, "UTC -08:00", "  which it says");
+    var s[16];
+    sc_look();
+    t_same(&sw_txt_time, sc_time_into(&s, 0 - 28800), "  with the time there");
+    t_click(t_button(2));
+    t_has("utc-offset = \"-08:15\"", "a quarter of an hour");
+    t_click(t_button(3));
+    t_click(t_button(1));
+    t_has("utc-offset = \"-07:00\"", "and both the other way");
+    i = 0;
+    while (i < 30) { sw_turn(3600); i = i + 1; }
+    t_has("utc-offset = \"+14:00\"", "as far as any place is, and no farther");
+    i = 0;
+    while (i < 30) { sw_turn(0 - 3600); i = i + 1; }
+    t_has("utc-offset = \"-12:00\"", "  both ways");
+    t_click(t_button(4));
+    t_has("utc-offset = \"\"", "UTC takes it back");
+    t_same(&sw_txt_offset, "UTC, not set", "  and it is as if it had never been said");
+    # With the keys.
+    t_open("utc-offset = \"+1\"\n");
+    t_key(T_TAB);
+    t_key(T_TAB);
+    assert_eq(dh_focus_get(), t_button(0), "Tab goes on to the buttons");
+    t_key(T_ENTER);
+    t_has("utc-offset = \"+00:00\"", "Enter does what it says");
+    t_key(T_SPACE);
+    t_has("utc-offset = \"-01:00\"", "  and Space");
+    t_open("utc-offset = \"one\"\n");
+    t_same(&sw_txt_offset, "", "a wrong one: it says none");
+    t_click(t_button(1));
+    t_has("utc-offset = \"+01:00\"", "  and a click puts it right");
+    # The minute turns.
+    sw_minute = 0;
+    assert_eq(sw_look() + sw_look() + sw_look() >= 1, 1, "another minute is drawn");
+    vin_desk_look(&sw_desk, 1, 0);
+    store64(&sw_desk + VD_SEEN, vin_desk_stamp(&sw_desk));
+    sw_tick();
+    return assert_eq(sw_tick(), 0, "  and the same one is not");
+}
+
+fn t_home_less(): i64 {
+    test_group("without a home directory");
+    dh_reset_input();
+    sw_open(0, 1);
+    t_same(&sw_txt_foot, "There is no home directory, so nothing can be kept.", "it says so");
+    t_same(&sp_dir, "/", "it begins in /");
+    assert_eq(sw_theme(1), 0, "nothing can be chosen");
+    t_same(&sw_txt_foot, "There is no home directory, so nothing can be kept.", "  and it says it still");
+    sw_open(&t_home, 0);
+    var there = "For the AGNOS desktop, not for this one. Kept in ~/.aethersafha/config.cyml";
+    t_same(&sw_txt_foot, there, "on another desktop");
+    t_file("theme = \"mudra-light\"\n");
+    sw_look();
+    return assert_eq(rupa_theme_active(), vin_theme_at(2), "  the window has the theme of the file");
+}
+
+# ⭐ THE ACCENT IS WHERE THE KEYS GO, AND NOWHERE ELSE, in all four themes. The little desktops of the four themes
+# have one of their own, so what is counted is around them.
+fn t_looks(): i64 {
+    test_group("what it looks like");
+    var i = 0;
+    while (i < VIN_THEMES) {
+        t_open("wallpaper = \"~/Pictures/dunes.png\"\n");
+        rupa_theme_set_active(vin_theme_at(i));
+        t_frame();
+        var name = rupa_theme_name(vin_theme_at(i));
+        var ac = dh_theme_accent();
+        var card = dh_list_row_at(sw_themes, 0);
+        var low = dh_widget_y(sw_themes) + dh_widget_h(sw_themes);
+        assert_eq(t_px(dh_widget_x(card) + 1, dh_widget_y(card) + 1), ac & 0xFFFFFF, name);
+        assert_eq(t_count(ac, 0, low, SW_W, SW_H - low), 0, "  the accent is on the theme, and nowhere below");
+        t_key(T_TAB);
+        var edge = t_px(dh_widget_x(card) + 1, dh_widget_y(card) + 1);
+        assert_eq(edge, dh_theme_line() & 0xFFFFFF, "  with Tab it leaves it");
+        assert_eq(t_in(ac, t_row(t_row_of("dunes.png"))) > 3000, 1, "  for the row with the bar");
+        assert_eq(t_in(ac, t_button(0)), 0, "  no button has it");
+        t_key(T_TAB);
+        assert_eq(t_in(ac, sw_pictures), 0, "  and with the next one it leaves that");
+        var round = 2 * (dh_widget_w(t_button(0)) + dh_widget_h(t_button(0))) - 4;
+        assert_eq(t_in(ac, t_button(0)), round, "  for a button's edge");
+        t_feed(FOCUS, 0, 0);
+        t_frame();
+        assert_eq(t_count(ac, 0, low, SW_W, SW_H - low), 0, "  in a window without the keys it is nowhere");
+        t_feed(FOCUS, 1, 0);
+        # The mark of the picture that is in use, beside its row
+        var r = t_row(t_row_of("dunes.png"));
+        edge = t_px(dh_widget_x(r), dh_widget_y(r) + 5);
+        assert_eq(edge, dh_theme_ink() & 0xFFFFFF, "  the picture in use has its mark");
+        # Each little desktop in its own colours
+        var k = 0;
+        while (k < VIN_THEMES) {
+            var c = dh_list_row_at(sw_themes, k);
+            var own = dh_theme_col(rupa_theme_bg(vin_theme_at(k)));
+            assert_eq(t_px(dh_widget_x(c) + 8, dh_widget_y(c) + 50), own & 0xFFFFFF, "  a card has its own ground");
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    # Everything has its place at every size, down to the least one.
+    var w = SW_MIN_W;
+    while (w <= 1000) {
+        var h = SW_MIN_H;
+        while (h <= 900) {
+            t_size(w, h);
+            var last = t_button(4);
+            var ok = dh_widget_x(last) + dh_widget_w(last) <= w - SW_PAD;
+            ok = ok & (dh_widget_y(sw_foot) + dh_widget_h(sw_foot) <= h - SW_PAD + 1);
+            ok = ok & (dh_widget_h(sw_pictures) >= 48);
+            ok = ok & (dh_widget_w(dh_list_row_at(sw_themes, 3)) >= 100) & (dh_widget_w(last) == 48);
+            if (ok == 0) { assert_eq(w * 10000 + h, 0, "a size at which something has no room"); }
+            h = h + 115;
+        }
+        w = w + 96;
+    }
+    t_size(SW_MIN_W, SW_MIN_H);
+    var b = 0;
+    while (b < 5) {
+        var wide = dh_text_width(sl_font, dh_widget_text(t_button(b)), SW_BODY) + 2 * dh_text_inset(sl_font);
+        assert_eq(wide <= dh_widget_w(t_button(b)), 1, dh_widget_text(t_button(b)));
+        b = b + 1;
+    }
+    # The bar is in sight, also in a list that is longer than its box.
+    var sel = t_row(dh_list_selected(sw_pictures));
+    var seen = (dh_widget_y(sel) >= dh_widget_y(sw_pictures))
+    & (dh_widget_y(sel) + dh_widget_h(sel) <= dh_widget_y(sw_pictures) + dh_widget_h(sw_pictures));
+    assert_eq(seen, 1, "opened small, the picture in use is in sight");
+    # A day of frames takes nothing from the heap.
+    t_size(SW_W, SW_H);
+    t_key(T_LEFT);
+    t_look_once();
+    var h0 = alloc_used();
+    i = 0;
+    while (i < 60) { t_look_once(); i = i + 1; }
+    return assert_eq(alloc_used() - h0, 0, "sixty looks, choices, folders and frames: 0 B");
+}
+fn t_look_once(): i64 {
+    sw_theme(t_now % 4);
+    sw_row(t_row_of("Old/"));
+    sw_row(1);
+    sw_picture(t_at("/Pictures/dunes.png"), "dunes.png");
+    sw_turn(900);
+    sw_turn(0 - 900);
+    vin_desk_look(&sw_desk, 1, 0);
+    sw_show();
+    t_now = t_now + 1;
+    return t_frame();
+}
+
+fn t_files(): i64 {
+    xmkdir(t_at("/Pictures"), 448);
+    xmkdir(t_at("/Pictures/holiday"), 448);
+    xmkdir(t_at("/Pictures/holiday/empty"), 448);
+    xmkdir(t_at("/Pictures/Old"), 448);
+    xmkdir(t_at("/Pictures/.hidden"), 448);
+    t_png("/Pictures/dunes.png");
+    t_png("/Pictures/night sky.png");
+    t_png("/Pictures/.dot.png");
+    t_png("/Pictures/harbour.jpg");
+    t_png("/Pictures/holiday/sea.png");
+    t_png("/Pictures/holiday/dunes.png");
+    t_put("/Pictures/alps.jpeg", "\xFF\xD8\xFF\xE0....", 8);
+    t_put("/Pictures/Harbour.jpg", "GIF89a....", 10);
+    t_put("/Pictures/notes.txt", "x", 1);
+    var fd = file_open(t_at("/large.png"), O_WRONLY | O_CREAT | O_TRUNC, 384);
+    file_write(fd, T_PNG, 12);
+    sys_ftruncate(fd, 16777217);
+    return file_close(fd);
+}
+fn t_clean(): i64 {
+    var all = "/Pictures/dunes.png|/Pictures/night sky.png|/Pictures/.dot.png|/Pictures/harbour.jpg|"
+        + "/Pictures/holiday/sea.png|/Pictures/holiday/dunes.png|/Pictures/alps.jpeg|/Pictures/Harbour.jpg|"
+        + "/Pictures/notes.txt|/large.png|/.aethersafha/config.cyml|";
+    var dirs = "/Pictures/holiday/empty|/Pictures/holiday|/Pictures/Old|/Pictures/.hidden|/Pictures|/.aethersafha||";
+    var one[128];
+    var pass = 0;
+    while (pass < 2) {
+        var s = all;
+        if (pass == 1) { s = dirs; }
+        var k = 0;
+        while (load8(s) != 0) {
+            if (load8(s) == 124) {
+                store8(&one + k, 0);
+                if (pass == 0) { xunlink(t_at(&one)); } else { xrmdir(t_at(&one)); }
+                k = 0;
+            } else { store8(&one + k, load8(s)); k = k + 1; }
+            s = s + 1;
+        }
+        pass = pass + 1;
+    }
+    return assert_eq(file_exists(&t_home), 0, "nothing is left behind");
+}
+
+fn main() {
+    alloc_init();
+    args_init();
+    var k = vin_put(&t_home, 0, "/tmp/settle-test-");
+    store8(&t_home + vin_put_int(&t_home, k, sys_getpid()), 0);
+    xmkdir(&t_home, 448);
+    if (argc() < 2) { assert_eq(sl_fonts(), 1, "a font of this system"); }
+    t_files();
+    t_folder();
+    t_many();
+    t_full(1);
+    t_full(0);
+    t_clock();
+    t_themes();
+    t_pictures();
+    t_turns();
+    t_home_less();
+    t_looks();
+    t_clean();
+    if (assert_summary() > 0) { return 1; }
+    return 0;
+}
+var ec = main();
+sys_exit_group(ec);
