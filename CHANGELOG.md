@@ -2,6 +2,15 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/), and versions follow [SemVer](https://semver.org/).
 
+## [0.1.1] - 2026-12-31
+
+### Changed
+- setu 0.12.0 → 0.13.0 and cylander 0.3.0 → 0.4.1
+
+### Fixed
+- On AGNOS the window keeps its content while it is resized. It could be empty for a frame at any step of a dragged edge
+- Settle tells aethersafha that it is done when it ends, so that it is not taken for a crash on Linux either
+
 ## [0.1.0] - 2026-12-29
 
 The settings of the AGNOS desktop in a window.

@@ -37,7 +37,7 @@ modules = ["src/font_data.cyr"]
 
 [deps.setu]
 git = "https://github.com/MacCracken/setu.git"
-tag = "0.12.0"
+tag = "0.13.0"
 modules = ["dist/setu.cyr"]
 
 [deps.takhti]
@@ -53,7 +53,7 @@ modules = ["dist/dhancha.cyr"]
 # The window itself, on aethersafha and on Wayland alike.
 [deps.cylander]
 git = "https://github.com/MacCracken/cylander.git"
-tag = "0.3.0"
+tag = "0.4.1"
 modules = ["dist/cylander.cyr"]
 
 # The settings file: which lines there are, what may stand in them, and changing one. The desktop has the same.

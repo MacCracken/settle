@@ -1,2 +1,2 @@
 # version_str.cyr — written by scripts/version-bump.sh, from VERSION.
-var SETTLE_VERSION = "settle 0.1.0\n";
+var SETTLE_VERSION = "settle 0.1.1\n";
