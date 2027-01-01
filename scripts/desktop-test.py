@@ -4,9 +4,10 @@
   python3 scripts/desktop-test.py            # needs ../aethersafha built for its QEMU harness, once:
                                              #   cd ../aethersafha && ./scripts/qemu-linux-input.sh focus
 
-A theme, a picture and an hour are chosen with the mouse, the desktop is ended and started again. What is looked at is the
-screen: settle's window is compared, pixel for pixel, with the picture that build/shot makes of the same settings, and
+A theme, a pointer, a picture and an hour are chosen with the mouse, the desktop is ended and started again. What is looked at is
+the screen: settle's window is compared, pixel for pixel, with the picture that build/shot makes of the same settings, and
 the desktop around it with what was chosen. Then the file. Exit 0 = passed, 1 = failed, 2 = could not run.
+aethersafha up to 0.20.0 does not know the line for the pointer: there that one is left out, and said.
 Everything is written under build/desktop.
 """
 import gzip, importlib.util, os, re, shutil, socket, struct, subprocess, sys, tempfile, time, zlib
@@ -18,7 +19,7 @@ OUT = os.path.join(ROOT, "build/desktop")
 FONT = "usr/share/fonts/liberation/LiberationSans-Regular.ttf"
 KERNEL = os.environ.get("AE_QEMU_KERNEL", "/boot/vmlinuz-linux")
 OVMF = os.environ.get("AE_QEMU_OVMF", "/usr/share/edk2/x64/OVMF.4m.fd")
-W, H = 620, 600
+W, H = 620, 700
 BEGIN = '# mine\ntheme = "mudra-dark"   # best\n'
 
 for need in (KERNEL, OVMF, "/" + FONT, BIN + "/aethersafha", BIN + "/init", ROOT + "/build/settle", ROOT + "/build/shot"):
@@ -28,6 +29,9 @@ for need in (KERNEL, OVMF, "/" + FONT, BIN + "/aethersafha", BIN + "/init", ROOT
 spec = importlib.util.spec_from_file_location("ae", os.path.join(AE, "scripts/qemu-input.py"))
 ae = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ae)
+
+VERSION = tuple(map(int, re.search(rb"aethersafha (\d+)\.(\d+)\.(\d+)", open(BIN + "/aethersafha", "rb").read()).groups()))
+POINTERS = VERSION >= (0, 21, 0)
 
 shutil.rmtree(OUT, ignore_errors=True)
 home = OUT + "/home"
@@ -49,6 +53,17 @@ for name, rgb in (("rust.png", RUST), ("teal.png", TEAL)):
 
 def settings(text):
     open(home + "/.aethersafha/config.cyml", "w").write(text)
+
+
+def pixels(name, digit):
+    """Where the desktop's picture `name` has that digit: "f" is a pixel that is covered whole, and "0" one that is not touched."""
+    rows = open(ROOT + "/tests/desktop_arrows.cyr").read().split("var PTR_%s = " % name)[1].split(";")[0].split("+")
+    return [(x, y) for y, row in enumerate(rows) for x, d in enumerate(row.strip().strip('"')) if d == digit]
+
+
+def covered(name):
+    """What the desktop's arrow `name` covers whole, from the pixel on that points: that is the third one of the third row."""
+    return [(x - 2, y - 2) for x, y in pixels(name + "_BODY", "f")]
 
 
 def shot(theme):
@@ -142,6 +157,30 @@ try:
             step(*a)
             time.sleep(0.5)
 
+    def arrow(name):
+        """Whether that arrow stands beside the window, in one colour that is not the ground's, and no other one."""
+        x, y = ox + W + 200, oy + 300
+        qmp.rel(x, y)
+        time.sleep(1)
+        img = screen("pointer-" + name.lower())
+        qmp.rel(ae.HOME, ae.HOME)
+        time.sleep(0.5)
+        ground = px(img, x - 20, y - 20)
+        ink = {n: {px(img, x + dx, y + dy) for dx, dy in covered(n)} for n in ("ARROW", "MARK")}
+        other = "MARK" if name == "ARROW" else "ARROW"
+        return len(ink[name]) == 1 and ground not in ink[name] and len(ink[other]) > 1
+
+    def card(img, i, name):
+        """Whether the card shows that arrow of the desktop's, twice as large: the ink where the desktop's body is, and the ground where not even
+        its rim is. ⚠ build/shot draws with the code of the window, so a card that is wrong is the same in both."""
+        x, y = ox + where["pointer", i][0] + 9, oy + where["pointer", i][1] + 5
+
+        def near(at, want):
+            four = [px(img, x + 2 * at[0] + k % 2, y + 2 * at[1] + k // 2) for k in range(4)]
+            return all(abs(sum(p[c] for p in four) / 4 - want[c]) < 255 / 10 for c in range(3))
+        ground, ink = px(img, x - 3, y), px(img, x + 10, y + 14)
+        return all(near(p, ink) for p in pixels(name + "_BODY", "f")) and all(near(p, ground) for p in pixels(name + "_RIM", "0") if p[0] < 20 and p[1] < 23)
+
     img = screen("start")
     # The window is found by the first row of its picture that goes through the four little desktops: the one above is another.
     top = where["card", 0][1] + 3
@@ -157,7 +196,12 @@ try:
         raise SystemExit(1)
     ox, oy = at % img[0], at // img[0] - top
     check(alike(img, want, ox, oy) > 99.5, "  pixel for pixel the one that it should be (%.2f %%)" % alike(img, want, ox, oy))
+    check([(i, name) for i in (0, 1) for name in ("ARROW", "MARK") if card(img, i, name)] == [(0, "ARROW"), (1, "MARK")],
+          "  its first card for the pointer has the desktop's arrow, and the second one the desktop's mark")
     ground, panel = px(img, img[0] - 20, img[1] - 20), px(img, img[0] // 2, 3)
+    line = ""
+    if POINTERS:
+        check(arrow("ARROW"), "the desktop's pointer is the arrow")
 
     click("card", 2)
     time.sleep(2.5)
@@ -166,6 +210,18 @@ try:
     want, where = shot(2)
     check(px(img, img[0] // 2, 3) != panel and px(img, img[0] - 20, img[1] - 20) != ground, "a click on Mudra light: the desktop is in it")
     check(alike(img, want, ox, oy) > 99.5, "  and the window too (%.2f %%)" % alike(img, want, ox, oy))
+
+    if POINTERS:
+        click("pointer", 1)
+        time.sleep(2.5)
+        check(arrow("MARK"), "a click on Mark: the desktop's pointer is that one")
+        line = 'pointer = "mark"\n'
+        settings(BEGIN.replace("mudra-dark", "mudra-light") + line)
+        x, y, w, h = where["pointer", 1]
+        img = screen("mark")
+        check(px(img, ox + x + 1, oy + y + 1) == px(img, ox + x + w - 2, oy + y + h - 2) != px(img, ox + 5, oy + 5), "  and the window has the bar on it")
+    else:
+        print("  NOTE aethersafha %d.%d.%d does not know the line for the pointer, so none is chosen" % VERSION)
 
     rows = [i for (what, i) in where if what == "row"]
     click("row", rows[-1])                          # teal.png is the last one
@@ -180,16 +236,16 @@ try:
     time.sleep(2.5)
     img = screen("clock")
     check(panel_strip(img) != clock, "a click on \"+ 1 h\": the clock on the desktop's panel is another one")
-    settings(BEGIN.replace("mudra-dark", "mudra-light") + 'wallpaper = "~/Pictures/teal.png"\nutc-offset = "+01:00"\n')
+    settings(BEGIN.replace("mudra-dark", "mudra-light") + line + 'wallpaper = "~/Pictures/teal.png"\nutc-offset = "+01:00"\n')
     want, where = shot(2)
     # The button has the keys now and the picture of `shot` has them on the themes, so what is above and beside them is compared.
     qmp.chord("ctrl", "f3")
     time.sleep(3)
     img = screen("ctrl-f3")
     x, y, w, h = where["card", 3]
-    line = [px(img, ox + x + 1, oy + y + 1) == px(img, ox + x + 1, oy + y + h - 2)
-            and px(img, ox + x + 1, oy + y + 1) != px(img, ox + 5, oy + 5)]
-    check(all(line), "Ctrl+F3: the window has the bar on the next theme, for the desktop wrote it")
+    bar = [px(img, ox + x + 1, oy + y + 1) == px(img, ox + x + 1, oy + y + h - 2)
+           and px(img, ox + x + 1, oy + y + 1) != px(img, ox + 5, oy + 5)]
+    check(all(bar), "Ctrl+F3: the window has the bar on the next theme, for the desktop wrote it")
     qmp.chord("ctrl", "q")
     time.sleep(0.8)
     qmp.chord("ctrl", "q")
@@ -198,7 +254,7 @@ try:
     check(again, "ended and started again")
     img = screen("again")
     check(px(img, img[0] - 20, img[1] - 20) == TEAL, "  the picture is there")
-    end = BEGIN.replace("mudra-dark", "shanta-light") + 'wallpaper = "~/Pictures/teal.png"\nutc-offset = "+01:00"\n'
+    end = BEGIN.replace("mudra-dark", "shanta-light") + line + 'wallpaper = "~/Pictures/teal.png"\nutc-offset = "+01:00"\n'
     # On AGNOS and here HOME is "/", where a path has no "~" to be written with.
     end = end.replace("~/", "/")
     settings(end.replace('"/', '"~/'))
@@ -209,7 +265,7 @@ try:
     qmp.chord("ctrl", "q")
     qemu.wait(timeout=20)
     kept = re.findall(r"  /\.aethersafha/config\.cyml = ((?:.*\n)*?)qemu_init:", log())
-    check(len(kept) == 2 and kept[0] == kept[1] == end, "the file has the three of them, and the rest as it was: %r" % (kept[-1:],))
+    check(len(kept) == 2 and kept[0] == kept[1] == end, "the file has all of them, and the rest as it was: %r" % (kept[-1:],))
     rc = 1 if fails else 0
 except SystemExit as e:
     rc = e.code

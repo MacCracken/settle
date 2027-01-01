@@ -1,7 +1,7 @@
 # shot.cyr — the window as a picture, without a desktop: shot HOME THEME WIDTH HEIGHT FILE.ppm [bitmap]
 #
-# THEME is 0 to 3 and what the desktop shows; the settings are those under HOME. It says where the cards, the rows and
-# the buttons are, for scripts/desktop-test.py to click on: "card 0 20 48 139 112".
+# THEME is 0 to 3 and what the desktop shows; the settings are those under HOME. It says where the cards, the pointers,
+# the rows and the buttons are, for scripts/desktop-test.py to click on: "card 0 20 48 139 112".
 include "src/lib.cyr"
 
 fn s_num(s): i64 { var v = 0; while (load8(s) != 0) { v = v * 10 + load8(s) - 48; s = s + 1; } return v; }
@@ -34,6 +34,8 @@ fn main() {
     sw_frame(sds);
     var j = 0;
     while (j < VIN_THEMES) { s_where("card", j, dh_list_row_at(sw_themes, j)); j = j + 1; }
+    j = 0;
+    while (j < VIN_POINTERS) { s_where("pointer", j, dh_list_row_at(sw_pointers, j)); j = j + 1; }
     j = 0;
     while (j < sw_rows_n) { s_where("row", j, load64(sw_rows + j * 8)); j = j + 1; }
     j = 0;

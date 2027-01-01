@@ -11,8 +11,8 @@ FAILED=0
 fail() { echo "FAILED: $1"; FAILED=1; }
 
 [ -n "${CYRIUS_LOCAL:-}" ] || cyrius deps --verify > "$OUT/deps.log" 2>&1 || fail "deps --verify"
-cyrius fmt --check src/*.cyr programs/*.cyr tests/*.tcyr > "$OUT/fmt.log" 2>&1 || fail "fmt: $(tail -3 "$OUT/fmt.log")"
-cyrius lint src/*.cyr programs/*.cyr tests/*.tcyr > "$OUT/lint.log" 2>&1
+cyrius fmt --check src/*.cyr programs/*.cyr tests/*.tcyr tests/*.cyr > "$OUT/fmt.log" 2>&1 || fail "fmt: $(tail -3 "$OUT/fmt.log")"
+cyrius lint src/*.cyr programs/*.cyr tests/*.tcyr tests/*.cyr > "$OUT/lint.log" 2>&1
 grep -q "warn line" "$OUT/lint.log" && fail "lint: $(grep -c 'warn line' "$OUT/lint.log") warnings"
 grep -q "\"settle $(cat VERSION)" src/version_str.cyr || fail "src/version_str.cyr is not of VERSION: scripts/version-bump.sh"
 

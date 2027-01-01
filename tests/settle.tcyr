@@ -3,6 +3,7 @@
 # always there. The home directory is one of this run's own under /tmp, and goes at the end.
 include "lib/assert.cyr"
 include "src/lib.cyr"
+include "tests/desktop_arrows.cyr"
 
 var t_home[16];                # ⚠ module scope: 128 bytes
 var t_p[256];
@@ -311,6 +312,230 @@ fn t_themes(): i64 {
     return t_same(&sw_txt_foot, "config.cyml has no room for one more line.", "a full one");
 }
 
+fn t_pointers(): i64 {
+    test_group("the pointer");
+    t_open("# mine\ntheme = \"shanta-dark\"\n");
+    assert_eq(dh_list_count(sw_pointers), VIN_POINTERS, "as many as there are");
+    assert_eq(dh_list_selected(sw_pointers), 0, "without a line it is the first one");
+    t_open("# mine\npointer = \"mark\"  # best\n");
+    assert_eq(dh_list_selected(sw_pointers), 1, "the one of the file is marked");
+    t_key(T_TAB);
+    assert_eq(dh_has_keys(sw_pointers), 1, "Tab: the keys go from the themes to the pointers");
+    t_key(T_LEFT);
+    t_has("pointer = \"arrow\"  # best", "Left: the other one is in the file, and the rest of it as it was");
+    t_has("# mine", "  all of it");
+    assert_eq(dh_list_selected(sw_pointers), 0, "  and marked");
+    t_key(T_LEFT);
+    assert_eq(dh_list_selected(sw_pointers), 0, "at the end it stays");
+    t_key(T_RIGHT);
+    t_has("pointer = \"mark\"  # best", "Right");
+    t_key(T_RIGHT);
+    assert_eq(dh_list_selected(sw_pointers), 1, "  and stays at that end");
+    assert_eq(dh_list_selected(sw_themes), 0, "the theme is what it was");
+    t_click(dh_list_row_at(sw_pointers, 0));
+    t_has("pointer = \"arrow\"  # best", "a click");
+    var c = dh_list_row_at(sw_pointers, 1);
+    var mid = dh_widget_y(c) + dh_widget_h(c) / 2;
+    t_press(dh_widget_x(c) + 20, mid, 3);
+    t_has("pointer = \"arrow\"  # best", "the middle button does nothing");
+    t_now = t_now + 5000;
+    t_press(dh_widget_x(c) - 3, mid, 1);
+    t_press(dh_widget_x(c) + dh_widget_w(c) + 60, mid, 1);
+    t_has("pointer = \"arrow\"  # best", "  nor a click beside the cards");
+    # Somebody else changes it.
+    t_file("pointer = \"mark\"\n");
+    assert_eq(sw_look(), 1, "changed outside, it is seen");
+    assert_eq(dh_list_selected(sw_pointers), 1, "  and marked");
+    t_file("theme = \"shanta-dark\"\n");
+    sw_look();
+    assert_eq(dh_list_selected(sw_pointers), 0, "the line taken out: the first one again");
+    t_now = t_now + 5000;
+    t_press(dh_widget_x(c) - 3, mid, 1);
+    var only = file_read_all(t_at("/.aethersafha/config.cyml"), &t_big, 16384);
+    assert_eq(only, 22, "  and a click between the cards writes no line for it");
+    t_file("theme = \"shanta-dark\"\npointer = \"hand\"\n");
+    sw_look();
+    t_frame();
+    assert_eq(dh_list_selected(sw_pointers), 0 - 1, "a pointer there is none of: none is marked");
+    assert_eq(dh_list_selected(sw_themes), 1, "  and the theme still is");
+    t_same(&sw_txt_foot, "config.cyml, line 2: There is no pointer \"hand\".", "  and it says what is wrong");
+    assert_eq(t_in(dh_theme_alert(), sw_foot) > 0, 1, "  in the colour of what is broken");
+    t_click(dh_list_row_at(sw_pointers, 1));
+    t_has("pointer = \"mark\"", "a click puts it right");
+    t_same(&sw_txt_foot, "Shown at once, and kept in ~/.aethersafha/config.cyml", "  and nothing is wrong any more");
+    t_open("pointer = \"hand\"\n");
+    t_key(T_TAB);
+    t_key(T_RIGHT);
+    t_has("pointer = \"arrow\"", "  and so does a key");
+    # Where nothing can be written the one of the file stays marked.
+    memset(&t_big, 35, 16384);
+    memcpy(&t_big, "pointer = \"mark\"\n", 17);
+    t_put("/.aethersafha/config.cyml", &t_big, 16384);
+    sw_look();
+    t_key(T_LEFT);
+    assert_eq(dh_list_selected(sw_pointers), 1, "a full file: what it says is marked");
+    return t_same(&sw_txt_foot, "config.cyml has no room for one more line.", "  and that it is full is said");
+}
+
+# ⭐ THE ARROWS ARE THE DESKTOP'S: four pixels here are one of its, which its own picture says how much of is covered.
+fn t_arrows(): i64 {
+    test_group("the arrows");
+    var i = 0;
+    while (i < VIN_POINTERS) {
+        var layer = 0;
+        while (layer < 2) {
+            var want = PTR_ARROW_BODY;
+            var wide = SA_BODY;
+            if (layer == 1) { want = PTR_ARROW_RIM; wide = SA_RIM; }
+            if (i == 1) { want = PTR_MARK_BODY; }
+            if ((i == 1) && (layer == 1)) { want = PTR_MARK_RIM; }
+            var cv = sd_canvas_new(48, 52);
+            assert_eq(sa_cover(cv, i, wide, 0, 0), SADISH_OK, "drawn");
+            var off = 0;
+            var k = 0;
+            while (k < 24 * 26) {
+                var x = 2 * (k % 24);
+                var y = 2 * (k / 24);
+                var got = sd_canvas_coverage_at(cv, x, y) + sd_canvas_coverage_at(cv, x + 1, y)
+                + sd_canvas_coverage_at(cv, x, y + 1) + sd_canvas_coverage_at(cv, x + 1, y + 1);
+                var digit = load8(want + k) - 48;
+                if (digit > 9) { digit = digit - 39; }
+                # 1020 is four pixels that are covered, and 15 is one of the desktop's: 68 a step
+                var d = got - 68 * digit;
+                if (d < 0) { d = 0 - d; }
+                if (d > off) { off = d; }
+                k = k + 1;
+            }
+            if (off > 68) { assert_eq(off, 68, "  at no pixel more than a step of the fifteen off"); }
+            assert_eq(off <= 68, 1, vin_pointer_name(i));
+            layer = layer + 1;
+        }
+        i = i + 1;
+    }
+    # Cut by the clip it is the same picture, and nothing beside it is touched.
+    var all = sd_surface_new(60, 60);
+    var cut = sd_surface_new(60, 60);
+    sd_clear(all, 0x808080);
+    sd_clear(cut, 0x808080);
+    sa_draw(all, 0, 7, 5, 0xFFFFFF, 0, 0, 0, 60, 60);
+    sa_draw(cut, 0, 7, 5, 0xFFFFFF, 0, 15, 12, 14, 20);
+    var wrong = 0;
+    var inked = 0;
+    var p = 0;
+    while (p < 3600) {
+        var in_it = (p % 60 >= 15) & (p % 60 < 29) & (p / 60 >= 12) & (p / 60 < 32);
+        var is = load32(sd_surface_pixels(cut) + 4 * p) & 0xFFFFFF;
+        var was = 0x808080;
+        if (in_it == 1) { was = load32(sd_surface_pixels(all) + 4 * p) & 0xFFFFFF; inked = inked + (was == 0xFFFFFF); }
+        if (is != was) { wrong = wrong + 1; }
+        p = p + 1;
+    }
+    assert_eq(inked > 50, 1, "a part of one");
+    assert_eq(wrong, 0, "  is that part, and nothing beside it");
+    return assert_eq(sa_draw(cut, 0, 7, 5, 0xFFFFFF, 0, 0, 0, 7, 60), 0, "  and out of sight it is nothing");
+}
+
+# A card of a pointer as it should be: the arrow `j` out of sa_cover, which t_arrows holds against the desktop's, and
+# its name. `chosen` = it has the bar, and `keyed` = the keys go there. -> how many pixels of the window's are others.
+fn t_card_off(want, j, name, chosen, keyed): i64 {
+    var a = dh_list_row_at(sw_pointers, j);
+    var x = dh_widget_x(a);
+    var y = dh_widget_y(a);
+    var w = dh_widget_w(a);
+    var h = dh_widget_h(a);
+    var ground = dh_theme_bg();
+    var ink = dh_theme_ink();
+    if (chosen == 1) { ground = dh_theme_line(); }
+    if ((chosen == 1) && (keyed == 1)) { ground = dh_theme_accent(); ink = dh_theme_on_accent(); }
+    sd_fill_rect(want, x, y, w, h, ground);
+    sd_fill_rect(want, x + 3, y + 3, 52, 50, dh_theme_line());
+    sd_fill_rect(want, x + 4, y + 4, 50, 48, dh_theme_panel());
+    var rim = dh_theme_widget();
+    if (rupa_theme_is_dark(rupa_theme_active()) == 1) { rim = dh_theme_bg(); }
+    var cv = sd_canvas_new(40, 46);
+    sa_cover(cv, j, SA_RIM, 0, 0);
+    sd_canvas_blit_at(cv, want, rim, x + 9, y + 5);
+    cv = sd_canvas_new(40, 46);
+    sa_cover(cv, j, SA_BODY, 0, 0);
+    sd_canvas_blit_at(cv, want, dh_theme_ink(), x + 9, y + 5);
+    dh_draw_text_em(want, sl_font, name, x + 65 - dh_text_inset(sl_font), y + 19, SW_BODY, x, y, w, h, ink);
+    var off = 0;
+    var k = 0;
+    while (k < w * h) {
+        var c = load32(sd_surface_pixels(want) + 4 * ((y + k / w) * SW_W + x + k % w)) & 0xFFFFFF;
+        if (c != t_px(x + k % w, y + k / w)) { off = off + 1; }
+        k = k + 1;
+    }
+    return off;
+}
+
+# ⭐ EACH CARD HAS THE ARROW THAT IT CHOOSES, and the name of that one: in all four themes, with either of them chosen,
+# with the keys there and without them.
+fn t_cards(): i64 {
+    test_group("the cards of the pointers");
+    var want = sd_surface_new(SW_W, SW_H);
+    var i = 0;
+    while (i < 2 * VIN_THEMES) {
+        var on = i % 2;
+        if (on == 0) { t_open("pointer = \"arrow\"\n"); } else { t_open("pointer = \"mark\"\n"); }
+        rupa_theme_set_active(vin_theme_at(i / 2));
+        assert_eq(dh_widget_h(dh_list_row_at(sw_pointers, 0)), 56, rupa_theme_name(vin_theme_at(i / 2)));
+        var keyed = 1;
+        while (keyed >= 0) {
+            t_key(T_TAB);
+            assert_eq(dh_has_keys(sw_pointers), keyed, "  the keys go there first, and then on");
+            assert_eq(t_card_off(want, 0, "Arrow", on == 0, keyed), 0, "  the first one is the arrow, and says so");
+            assert_eq(t_card_off(want, 1, "Mark", on == 1, keyed), 0, "  the second one is the mark, and says so");
+            keyed = keyed - 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# How many pixels of a widget's edge have the colour.
+fn t_edge(col, w): i64 {
+    var x = dh_widget_x(w);
+    var y = dh_widget_y(w);
+    return t_in(col, w) - t_count(col, x + 1, y + 1, dh_widget_w(w) - 2, dh_widget_h(w) - 2);
+}
+
+# ⚠ WITH A WRONG LINE NOTHING IS CHOSEN, and the keys go to the list all the same: its first card says so.
+fn t_unchosen(): i64 {
+    test_group("the keys where nothing is chosen");
+    var i = 0;
+    while (i < VIN_THEMES) {
+        t_open("theme = \"mudra\"\npointer = \"hand\"\n");
+        rupa_theme_set_active(vin_theme_at(i));
+        t_frame();
+        var ac = dh_theme_accent();
+        var t = dh_list_row_at(sw_themes, 0);
+        var p = dh_list_row_at(sw_pointers, 0);
+        var low = dh_widget_y(sw_themes) + dh_widget_h(sw_themes);
+        var round = 2 * (dh_widget_w(t) + dh_widget_h(t)) - 4;
+        assert_eq(t_edge(ac, t), round, rupa_theme_name(vin_theme_at(i)));
+        var k = 1;
+        while (k < VIN_THEMES) {
+            assert_eq(t_edge(ac, dh_list_row_at(sw_themes, k)), 0, "  the first theme has the edge, and no other one");
+            k = k + 1;
+        }
+        assert_eq(t_count(ac, 0, low, SW_W, SW_H - low), 0, "  nor anything below");
+        t_key(T_TAB);
+        assert_eq(t_edge(ac, t), 0, "  with Tab it leaves that");
+        round = 2 * (dh_widget_w(p) + dh_widget_h(p)) - 4;
+        assert_eq(t_edge(ac, p), round, "  for the first pointer");
+        assert_eq(t_count(ac, 0, low, SW_W, SW_H - low), round, "  and is nowhere else");
+        t_feed(FOCUS, 0, 0);
+        t_frame();
+        assert_eq(t_edge(ac, p), 0, "  in a window without the keys it is not there");
+        t_feed(FOCUS, 1, 0);
+        t_key(T_TAB);
+        assert_eq(t_edge(ac, p), 0, "  and with the next Tab it leaves that");
+        i = i + 1;
+    }
+    return 0;
+}
+
 fn t_pictures(): i64 {
     test_group("the wallpaper");
     t_open("wallpaper = \"~/Pictures/dunes.png\"\n");
@@ -322,7 +547,8 @@ fn t_pictures(): i64 {
     t_same(dh_widget_text(t_row(0)), "No picture", "the first line is none");
     t_same(dh_widget_text(t_row(1)), "Up to ~", "the second one the way up");
     t_key(T_TAB);
-    assert_eq(dh_has_keys(sw_pictures), 1, "Tab: the keys go there");
+    t_key(T_TAB);
+    assert_eq(dh_has_keys(sw_pictures), 1, "Tab: the keys go there, by way of the pointers");
     t_key(T_UP);
     assert_eq(dh_list_selected(sw_pictures), t_row_of("alps.jpeg"), "Up moves the bar");
     t_has("wallpaper = \"~/Pictures/dunes.png\"", "  and chooses nothing");
@@ -437,6 +663,7 @@ fn t_turns(): i64 {
     t_open("utc-offset = \"+1\"\n");
     t_key(T_TAB);
     t_key(T_TAB);
+    t_key(T_TAB);
     assert_eq(dh_focus_get(), t_button(0), "Tab goes on to the buttons");
     t_key(T_ENTER);
     t_has("utc-offset = \"+00:00\"", "Enter does what it says");
@@ -489,6 +716,31 @@ fn t_looks(): i64 {
         t_key(T_TAB);
         var edge = t_px(dh_widget_x(card) + 1, dh_widget_y(card) + 1);
         assert_eq(edge, dh_theme_line() & 0xFFFFFF, "  with Tab it leaves it");
+        var p = dh_list_row_at(sw_pointers, 0);
+        assert_eq(t_px(dh_widget_x(p) + 1, dh_widget_y(p) + 1), ac & 0xFFFFFF, "  for the pointer");
+        low = dh_widget_y(sw_pointers) + dh_widget_h(sw_pointers);
+        assert_eq(t_count(ac, 0, low, SW_W, SW_H - low), 0, "  and is nowhere below that");
+        var other = dh_list_row_at(sw_pointers, 1);
+        assert_eq(t_in(ac, other), 0, "  nor on the other one");
+        # Each arrow in the ink, on a ground of its own, with a rim that a dark theme has of its ground.
+        var rim = dh_theme_widget();
+        if (i < 2) { rim = dh_theme_bg(); }
+        var j = 0;
+        var of_last = 0;
+        while (j < VIN_POINTERS) {
+            var a = dh_list_row_at(sw_pointers, j);
+            var ax = dh_widget_x(a) + 4;
+            var ay = dh_widget_y(a) + 4;
+            var inked = t_count(dh_theme_ink(), ax, ay, 50, 48);
+            assert_eq((inked > 200) & (inked != of_last), 1, "  an arrow is in the ink, and each is another one");
+            of_last = inked;
+            assert_eq(t_count(rim, ax, ay, 50, 48) > 100, 1, "  with its rim");
+            assert_eq(t_px(ax, ay), dh_theme_panel() & 0xFFFFFF, "  on its ground");
+            j = j + 1;
+        }
+        t_key(T_TAB);
+        edge = t_px(dh_widget_x(p) + 1, dh_widget_y(p) + 1);
+        assert_eq(edge, dh_theme_line() & 0xFFFFFF, "  with the next Tab it leaves that");
         assert_eq(t_in(ac, t_row(t_row_of("dunes.png"))) > 3000, 1, "  for the row with the bar");
         assert_eq(t_in(ac, t_button(0)), 0, "  no button has it");
         t_key(T_TAB);
@@ -522,14 +774,34 @@ fn t_looks(): i64 {
             var last = t_button(4);
             var ok = dh_widget_x(last) + dh_widget_w(last) <= w - SW_PAD;
             ok = ok & (dh_widget_y(sw_foot) + dh_widget_h(sw_foot) <= h - SW_PAD + 1);
-            ok = ok & (dh_widget_h(sw_pictures) >= 48);
+            ok = ok & (dh_widget_h(sw_pictures) >= 4 * SW_ROW + 4);
             ok = ok & (dh_widget_w(dh_list_row_at(sw_themes, 3)) >= 100) & (dh_widget_w(last) == 48);
             if (ok == 0) { assert_eq(w * 10000 + h, 0, "a size at which something has no room"); }
             h = h + 115;
         }
         w = w + 96;
     }
+    var beside = 0;
+    w = SW_MIN_W;
+    while (w <= 1400) {
+        dh_layout_apply(sw_root, w, SW_H);
+        var q = 0;
+        while (q < VIN_POINTERS) {
+            var above = dh_list_row_at(sw_themes, q);
+            var below = dh_list_row_at(sw_pointers, q);
+            var more = dh_widget_w(below) - dh_widget_w(above);
+            if ((dh_widget_x(below) != dh_widget_x(above)) || (more < 0) || (more > q)) { beside = beside + 1; }
+            q = q + 1;
+        }
+        w = w + 1;
+    }
+    assert_eq(beside, 0, "at every width a pointer is below a theme and as wide, the second at most a pixel wider");
+    # ⚠ A new window has its place on a screen of 1280 x 800, where the first one begins at 80, and in AGNOS's 2 MB.
+    assert_eq((SW_H <= 800 - 80) & (SW_W * SW_H * 4 <= 2097152), 1, "a new one has room on a small screen");
     t_size(SW_MIN_W, SW_MIN_H);
+    var n = dh_list_row_at(sw_pointers, 0);
+    var room = dh_widget_w(n) - 3 - SW_ARROW_W - 10 - 3;
+    assert_eq(dh_text_width(sl_font, "Arrow", SW_BODY) <= room, 1, "the name of a pointer");
     var b = 0;
     while (b < 5) {
         var wide = dh_text_width(sl_font, dh_widget_text(t_button(b)), SW_BODY) + 2 * dh_text_inset(sl_font);
@@ -552,6 +824,7 @@ fn t_looks(): i64 {
 }
 fn t_look_once(): i64 {
     sw_theme(t_now % 4);
+    sw_pointer(t_now % 2);
     sw_row(t_row_of("Old/"));
     sw_row(1);
     sw_picture(t_at("/Pictures/dunes.png"), "dunes.png");
@@ -621,6 +894,10 @@ fn main() {
     t_full(0);
     t_clock();
     t_themes();
+    t_pointers();
+    t_arrows();
+    t_cards();
+    t_unchosen();
     t_pictures();
     t_turns();
     t_home_less();

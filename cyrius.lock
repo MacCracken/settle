@@ -6,7 +6,7 @@ commit	c3d0a87ef766216f3b7c5eb33abbcfa6a9433e9a	rupa	https://github.com/MacCrack
 commit	df1e858968bc92e31d530f491ae4f77bdd3f1bf2	sadish	https://github.com/MacCracken/sadish.git	0.12.2
 commit	c50021f9f82154bd46bae66e6c7b682eab825520	setu	https://github.com/MacCracken/setu.git	0.13.0
 commit	46b5874d074a90678dd19c9643f73496a4c15b82	takhti	https://github.com/MacCracken/takhti.git	0.1.0
-commit	2445dffde480470c78ad62e13f8de90deae5bae6	vinyasa	https://github.com/MacCracken/vinyasa.git	0.1.0
+commit	4d47c7ef6f25f067f61b0b28a2885f4beecf2ae4	vinyasa	https://github.com/MacCracken/vinyasa.git	0.2.0
 fa27785c5bd852b58a8194d8270d66595668fb48ef31ed9e5bdca903f6e3e474  lib/alloc.cyr
 f952980af337ed029e5845c133be16e808c8f9c1bdd30314eda097ddc6044649  lib/alloc_agnos.cyr
 4e0c65176fa134a0dcb2d0b84f9047a57f77ec8dd93add6580690550708690c6  lib/alloc_cx.cyr
@@ -46,5 +46,5 @@ cf5c0005e306afe9245439c54ba59cfc5ff5f87da5481d31ca3635e3a0754918  lib/syscalls_w
 37b5e935191231545442103aae1e21c24e770229b0957fdf1fc1f884c63f43ce  lib/syscalls_x86_64_linux.cyr
 33cda1fbf1c1dd11d304253a882b5f8ad8470bb788e763b78f51d69341db7e2e  lib/takhti.cyr
 6b6598a53ede7e8c4a3b3b4b5f027d430d284f40dd36db0e58faf9ce102adc12  lib/vec.cyr
-d74596443e8bd212497b31a0f26d59a28635efc2a8d89c308ffc9b6a4dfde3ff  lib/vinyasa.cyr
+95d2c4f53daadd8962f6d83e0601906aae34006cf9c8a49d2167e443d873c3ae  lib/vinyasa.cyr
 cyrius	6.7.24

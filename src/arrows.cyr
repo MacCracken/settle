@@ -1,0 +1,91 @@
+# arrows.cyr — the two arrows that the desktop's pointer can have, twice as large as they are there.
+#
+# ⚠ THE OUTLINES ARE aethersafha's: ARROW and MARK in its scripts/pointers.py. One that is changed there is changed
+# here, and tests/settle.tcyr holds what is drawn against the pixels that the desktop has of them.
+
+enum SaSize {
+    SA_TIMES   = 2;          # a pixel of the desktop is so many here, across and down
+    SA_CORNERS = 4;
+    SA_BODY    = 25;         # how far the body goes beyond its outline, which rounds its corners, and how far the rim
+    SA_RIM     = 155;        # does: in hundredths of a pixel of the desktop
+    SA_W       = 40;         # the larger of the two with its rim, in pixels here
+    SA_H       = 46;
+}
+
+# The corners from the one that points, down the left side and round, in hundredths: x, y.
+var sa_outlines: i64[16] = {
+    225, 210, 225, 1930, 770, 1440, 1530, 1410,
+    230, 210, 670, 2090, 920, 1340, 1730, 1450
+};
+
+fn sa__px(v): i64 { return v * SaSize.SA_TIMES * SD_ONE / 100; }
+
+# What the arrow `i` covers of the canvas `cv`, `wide` hundredths wider all round than its outline. The pixel (0, 0) of
+# the desktop's picture is at (dx, dy). -> what sadish says.
+# ⚠ One path of all the pieces, and all of them turned the same way: the outline, a bar along each side and a disc at
+# each corner. Then what two of them cover counts once. Drawn one after another they leave a seam along the outline.
+fn sa_cover(cv, i, wide, dx, dy): i64 {
+    var p = sd_path_new_cap(5 + SaSize.SA_CORNERS * 22, 4 + SaSize.SA_CORNERS * 20);
+    if (p == 0) { return SADISH_ERR_OOM; }
+    var r = sa__px(wide);
+    var x: i64[5];
+    var y: i64[5];
+    var k = 0;
+    while (k <= SaSize.SA_CORNERS) {
+        var at = i * 8 + 2 * (k % SaSize.SA_CORNERS);
+        x[k] = dx * SD_ONE + sa__px(sa_outlines[at]);
+        y[k] = dy * SD_ONE + sa__px(sa_outlines[at + 1]);
+        k = k + 1;
+    }
+    sd_path_moveto(p, x[0], y[0]);
+    k = 1;
+    while (k < SaSize.SA_CORNERS) { sd_path_lineto(p, x[k], y[k]); k = k + 1; }
+    sd_path_close(p);
+    k = 0;
+    while (k < SaSize.SA_CORNERS) {
+        var ex = x[k + 1] - x[k];
+        var ey = y[k + 1] - y[k];
+        var l = sd_isqrt(ex * ex + ey * ey);
+        var ox = (0 - ey) * r / l;
+        var oy = ex * r / l;
+        sd_path_moveto(p, x[k] + ox, y[k] + oy);
+        sd_path_lineto(p, x[k + 1] + ox, y[k + 1] + oy);
+        sd_path_lineto(p, x[k + 1] - ox, y[k + 1] - oy);
+        sd_path_lineto(p, x[k] - ox, y[k] - oy);
+        sd_path_close(p);
+        var j = 16;
+        while (j > 0) {
+            var a = j * (411775 / 16);                       # 2 pi, in 16.16
+            var cx = x[k] + sd_fixed_mul(r, sd_cos(a));
+            var cy = y[k] + sd_fixed_mul(r, sd_sin(a));
+            if (j == 16) { sd_path_moveto(p, cx, cy); } else { sd_path_lineto(p, cx, cy); }
+            j = j - 1;
+        }
+        sd_path_close(p);
+        k = k + 1;
+    }
+    return sd_canvas_fill_path(cv, p, SD_FILL_NONZERO);
+}
+
+# The arrow `i` in the colour `ink`, with its rim under it in `rim`, as far as it lies in the clip (cx, cy, cw, ch). Its
+# room is SA_W x SA_H from (x, y) on.
+fn sa_draw(sds, i, x, y, ink, rim, cx, cy, cw, ch): i64 {
+    var x0 = x;
+    var y0 = y;
+    var x1 = x + SaSize.SA_W;
+    var y1 = y + SaSize.SA_H;
+    if (x0 < cx) { x0 = cx; }
+    if (y0 < cy) { y0 = cy; }
+    if (x1 > cx + cw) { x1 = cx + cw; }
+    if (y1 > cy + ch) { y1 = cy + ch; }
+    if ((x1 <= x0) || (y1 <= y0)) { return 0; }
+    # For this frame only, as dhancha has it for its letters.
+    var was = sd_alloc_set(&dh_falloc);
+    var cv = sd_canvas_new(x1 - x0, y1 - y0);
+    if (cv != 0) {
+        if (sa_cover(cv, i, SaSize.SA_RIM, x - x0, y - y0) == SADISH_OK) { sd_canvas_blit_at(cv, sds, rim, x0, y0); }
+        if (sa_cover(cv, i, SaSize.SA_BODY, x - x0, y - y0) == SADISH_OK) { sd_canvas_blit_at(cv, sds, ink, x0, y0); }
+    }
+    sd_alloc_set(was);
+    return 0;
+}

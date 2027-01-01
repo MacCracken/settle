@@ -1,7 +1,7 @@
 [package]
 name = "settle"
 version = "${file:VERSION}"
-description = "settle — the settings of the AGNOS desktop in a window: the theme, the wallpaper and the clock, changed with the mouse or the keys and shown at once."
+description = "settle — the settings of the AGNOS desktop in a window: the theme, the pointer, the wallpaper and the clock, changed with the mouse or the keys and shown at once."
 license = "AGPL-3.0-only"
 repository = "https://github.com/MacCracken/settle"
 language = "cyrius"
@@ -60,7 +60,7 @@ modules = ["dist/cylander.cyr"]
 [deps.vinyasa]
 git = "https://github.com/MacCracken/vinyasa.git"
 # path = "../vinyasa"
-tag = "0.1.0"
+tag = "0.2.0"
 modules = ["dist/vinyasa.cyr"]
 
 [test]

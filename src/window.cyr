@@ -6,23 +6,27 @@
 # ⭐ AND THE OTHER WAY ROUND: the file is looked at once a second, so a change by Ctrl+F3 or an editor shows here.
 #
 # The accent is where the keys go and nowhere else: the lists of dhancha see to that by themselves, a button has it
-# as its border.
+# as its border, and so has the first card of a list in which nothing is chosen.
 
 enum SwRole {
     SW_IS_THEMES   = 1;
-    SW_IS_PICTURES = 2;
-    SW_IS_EARLIER  = 3;      # an hour back
-    SW_IS_LATER    = 4;
-    SW_IS_LESS     = 5;      # a quarter of an hour
-    SW_IS_MORE     = 6;
-    SW_IS_UTC      = 7;
+    SW_IS_POINTERS = 2;
+    SW_IS_PICTURES = 3;      # ⚠ the last of the lists
+    SW_IS_EARLIER  = 4;      # an hour back
+    SW_IS_LATER    = 5;
+    SW_IS_LESS     = 6;      # a quarter of an hour
+    SW_IS_MORE     = 7;
+    SW_IS_UTC      = 8;
 }
 
 enum SwSize {
-    SW_W     = 620;          # of a new window, and the least one
-    SW_H     = 600;
+    # Of a new window, and the least one. ⚠ A new one has to have its place on a screen of 1280 x 800, where the first
+    # window begins at 80 with its title bar above it, and at most 2 MB of pixels: AGNOS has no more without a graphics
+    # card.
+    SW_W     = 620;
+    SW_H     = 700;
     SW_MIN_W = 520;
-    SW_MIN_H = 440;
+    SW_MIN_H = 580;
     SW_PAD   = 20;
     SW_TITLE = 16;           # the size of text: the name of a part, what is read, what is said beside it
     SW_BODY  = 14;
@@ -30,12 +34,15 @@ enum SwSize {
     SW_TIME  = 28;
     SW_ROW   = 24;
     SW_CARDS = 112;
+    SW_ARROWS = 56;          # the cards of the pointers, and the ground that an arrow has in one
+    SW_ARROW_W = 52;
 }
 
 var sw_desk[4916];           # ⚠ module scope: VIN_DESK_SIZE bytes. The settings as they were read last
 var sw_follows = 1;          # 1 = this desktop is the one that has them
 var sw_root = 0;
 var sw_themes = 0;
+var sw_pointers = 0;
 var sw_pictures = 0;
 var sw_using = 0;            # labels: the picture in use, the folder, the offset, the time, the date, what is said
 var sw_folder = 0;
@@ -44,7 +51,7 @@ var sw_time = 0;
 var sw_date = 0;
 var sw_foot = 0;
 var sw_buttons[5];
-var sw_mute[5];              # the labels that stand back
+var sw_mute[6];              # the labels that stand back: as many as sw_new asks sw__aside for
 var sw_mute_n = 0;
 
 # The rows of the list of pictures: made as they are needed, and used again for the next folder.
@@ -147,6 +154,29 @@ fn sw_new(): i64 {
         i = i + 1;
     }
     dh_widget_add_child(sw_root, sw_themes);
+    sw__gap(8);
+
+    none = sw__aside(SW_SMALL);
+    sw__part("Pointer", none);
+    # Each below a theme, and as wide: the other half of the line is empty. ⚠ At half of all widths the second one is a
+    # pixel wider: what is left over goes to the last one of a list, and that is the fourth theme.
+    var half = sw__line(SW_ARROWS);
+    sw_pointers = dh_list_new_h(0);
+    sw__on_in(sw_pointers, SwRole.SW_IS_POINTERS);
+    dh_widget_set_flex(sw_pointers, 1);
+    dh_widget_set_gap(sw_pointers, 8);
+    i = 0;
+    while (i < VIN_POINTERS) {
+        var a = dh_canvas_new(&sw_arrow, i);
+        dh_list_add(sw_pointers, a);
+        dh_widget_set_flex(a, 1);
+        i = i + 1;
+    }
+    dh_widget_add_child(half, sw_pointers);
+    var rest = dh_widget_new(DhWidgetKind.BOX);
+    dh_widget_set_flex(rest, 1);
+    dh_widget_add_child(half, rest);
+    dh_widget_add_child(sw_root, half);
     sw__gap(8);
 
     sw_using = sw__aside(SW_BODY);
@@ -309,6 +339,9 @@ fn sw_show(): i64 {
     var t = 0 - 1;
     if (vin_desk_ok(d, VinDesk.VIN_THEME) == 1) { t = vin_desk_theme(d); }
     dh_list_select(sw_themes, t);
+    t = 0 - 1;
+    if (vin_desk_ok(d, VinDesk.VIN_POINTER) == 1) { t = vin_desk_pointer(d); }
+    dh_list_select(sw_pointers, t);
 
     # ⚠ A line that is wrong says nothing: what the desktop shows then is not in the file.
     var wall = vin_desk_wallpaper(d);
@@ -430,6 +463,11 @@ fn sw_theme(i): i64 {
     return 1;
 }
 
+fn sw_pointer(i): i64 {
+    if ((i < 0) || (i >= VIN_POINTERS)) { return 0; }
+    return sw_choose(VinDesk.VIN_POINTER, vin_pointer_name(i));
+}
+
 # Row `i` of the list: no picture, the folder above, a folder, or a picture.
 fn sw_row(i): i64 {
     var full[SP_PATH];
@@ -477,6 +515,7 @@ fn sw_turn(by): i64 {
 
 fn sw_do(role): i64 {
     if (role == SwRole.SW_IS_THEMES) { return sw_theme(dh_list_selected(sw_themes)); }
+    if (role == SwRole.SW_IS_POINTERS) { return sw_pointer(dh_list_selected(sw_pointers)); }
     if (role == SwRole.SW_IS_PICTURES) { return sw_row(dh_list_selected(sw_pictures)); }
     if (role == SwRole.SW_IS_EARLIER) { return sw_turn(0 - 3600); }
     if (role == SwRole.SW_IS_LATER) { return sw_turn(3600); }
@@ -489,8 +528,8 @@ fn sw_do(role): i64 {
 enum SwPress { SW_NONE = 0; SW_KEY = 1; SW_CLICK = 2; }
 var sw_press = 1;
 
-# What dhancha hands on. ⭐ A theme is chosen as the bar moves; a picture by Enter or a click, for the desktop reads
-# the whole of each one.
+# What dhancha hands on. ⭐ A theme and a pointer are chosen as the bar moves; a picture by Enter or a click, for the
+# desktop reads the whole of each one.
 # ⚠ dhancha activates what a button was pressed and let go on, whichever button it was, and a row of a list hands it
 # up to the list. So a press is looked at first.
 fn sw_event(w, ev): i64 {
@@ -506,7 +545,7 @@ fn sw_event(w, ev): i64 {
         # 1 = taken: else dhancha moves the bar to where the pointer is, and the keys to the list.
         return sw_press == SwPress.SW_NONE;
     }
-    if ((kind == DH_EV_CHANGE) && (role == SwRole.SW_IS_THEMES)) { sw_do(role); return 1; }
+    if ((kind == DH_EV_CHANGE) && (role < SwRole.SW_IS_PICTURES)) { sw_do(role); return 1; }
     if ((kind != ACTIVATE) || (sw_press == SwPress.SW_NONE)) { return 0; }
     # A click beside the rows is on the list itself, and chooses nothing.
     if ((role <= SwRole.SW_IS_PICTURES) && (dh_event_target(ev) == w) && (sw_press == SwPress.SW_CLICK)) { return 0; }
@@ -553,6 +592,14 @@ fn sw_colours(): i64 {
 
 fn sw__col(c): i64 { return dh_theme_col(c); }
 
+# Where a line of the file is wrong nothing in its list is chosen, so there is no bar, and the keys can go there all the
+# same. Then the first card has an edge: that is the one which Left and Right choose.
+fn sw__edge(lst, w, sds, cx, cy, cw, ch): i64 {
+    if ((dh_list_selected(lst) >= 0) || (dh_has_keys(lst) == 0) || (dh_list_row_at(lst, 0) != w)) { return 0; }
+    var ac = dh_theme_accent();
+    return dh_rect_clip(sds, dh_widget_x(w), dh_widget_y(w), dh_widget_w(w), dh_widget_h(w), ac, cx, cy, cw, ch);
+}
+
 # A theme, as a small desktop in its own colours, and its name. The bar of the list lies behind it, and shows around
 # it.
 fn sw_card(w, sds, cx, cy, cw, ch): i64 {
@@ -562,6 +609,7 @@ fn sw_card(w, sds, cx, cy, cw, ch): i64 {
     var y = dh_widget_y(w) + 3;
     var wide = dh_widget_w(w) - 6;
     var h = dh_widget_h(w) - 28;
+    sw__edge(sw_themes, w, sds, cx, cy, cw, ch);
     dh_fill_rect_clip(sds, x, y, wide, h, sw__col(rupa_theme_bg(t)), cx, cy, cw, ch);
     dh_rect_clip(sds, x, y, wide, h, sw__col(rupa_theme_line(t)), cx, cy, cw, ch);
     # Its panel, with a name and the time
@@ -588,6 +636,28 @@ fn sw_card(w, sds, cx, cy, cw, ch): i64 {
     var tw = dh_text_width(sl_font, name, SW_BODY);
     var tx = x + (wide - tw) / 2 - dh_text_inset(sl_font);
     return dh_draw_text_em(sds, sl_font, name, tx, y + h + 4, SW_BODY, cx, cy, cw, ch, ink);
+}
+
+# An arrow on a ground of its own, and its name beside it. The bar lies behind them, as with a theme.
+# ⭐ In the colours that the desktop draws it in: the ink, and under it a rim that parts it from any ground. In a dark
+# theme that is the theme's own ground, and in a light one what its buttons have.
+fn sw_arrow(w, sds, cx, cy, cw, ch): i64 {
+    var i = dh_widget_userdata(w);
+    var x = dh_widget_x(w) + 3;
+    var y = dh_widget_y(w) + 3;
+    var h = dh_widget_h(w) - 6;
+    sw__edge(sw_pointers, w, sds, cx, cy, cw, ch);
+    dh_fill_rect_clip(sds, x, y, SW_ARROW_W, h, dh_theme_panel(), cx, cy, cw, ch);
+    dh_rect_clip(sds, x, y, SW_ARROW_W, h, dh_theme_line(), cx, cy, cw, ch);
+    var rim = dh_theme_widget();
+    if (rupa_theme_is_dark(rupa_theme_active()) == 1) { rim = dh_theme_bg(); }
+    sa_draw(sds, i, x + (SW_ARROW_W - SA_W) / 2, y + (h - SA_H) / 2, dh_theme_ink(), rim, cx, cy, cw, ch);
+    var name = "Arrow";
+    if (i == 1) { name = "Mark"; }
+    var ink = dh_theme_ink();
+    if ((dh_list_selected(sw_pointers) == i) && (dh_has_keys(sw_pointers) == 1)) { ink = dh_theme_on_accent(); }
+    var tx = x + SW_ARROW_W + 10 - dh_text_inset(sl_font);
+    return dh_draw_text_em(sds, sl_font, name, tx, y + h / 2 - 9, SW_BODY, cx, cy, cw, ch, ink);
 }
 
 # One frame onto `sds`: every widget in its place, and all of it drawn.
